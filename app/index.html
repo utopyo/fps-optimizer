@@ -18,6 +18,7 @@
     <symbol id="i-win" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3"/></symbol>
     <symbol id="i-bench" viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.2"/></symbol>
     <symbol id="i-auto" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.3 7.5 9.5 4.4-1.2 7.5-4.9 7.5-9.5V6z"/><path d="M12 8.5v4.5M12 16h.01"/></symbol>
+    <symbol id="i-ov" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><rect x="5.5" y="6.5" width="6" height="4" rx="1"/><path d="M8 21h8"/></symbol>
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.1-2.4 3.7M12 17h.01"/></symbol>
   </defs>
 </svg>
@@ -29,6 +30,7 @@
       <button data-nav="home" class="on"><svg><use href="#i-home"/></svg>Главная</button>
       <button data-nav="games"><svg><use href="#i-games"/></svg>Игры</button>
       <button data-nav="pc"><svg><use href="#i-pc"/></svg>Мой ПК</button>
+      <button data-nav="ov"><svg><use href="#i-ov"/></svg>Оверлей</button>
       <button data-nav="bench"><svg><use href="#i-bench"/></svg>Замер FPS</button>
       <button data-nav="mon"><svg><use href="#i-mon"/></svg>Монитор</button>
       <button data-nav="boost"><svg><use href="#i-boost"/></svg>Ускорение</button>
@@ -288,6 +290,44 @@
         <li>В игре выбирай ближайший регион сервера.</li>
         <li class="warn">Джиттер больше 10 мс или потери больше 1% — главные причины «телепортов» и непопаданий.</li>
       </ul>
+    </section>
+
+    <!-- ОВЕРЛЕЙ -->
+    <section id="v-ov" class="view">
+      <h1>Оверлей в игре</h1>
+      <p class="hint">Показывает FPS, 1% low, время кадра, загрузку видеокарты, процессора и памяти прямо поверх игры. Оверлей — отдельное прозрачное окно: в игру ничего не встраивается и память игры не читается, поэтому античиту не на что ругаться.</p>
+      <div class="ovgrid">
+        <div class="card">
+          <div class="row between"><div><b id="ovStatus">Выключен</b><div class="hint" id="ovHint">Включи и запусти игру. Спрятать и показать оверлей в игре: <b id="ovKey">Ctrl+Shift+O</b>.</div></div>
+            <button class="btn big" id="ovBtn">Включить оверлей</button></div>
+          <span class="lbl">Угол экрана</span>
+          <div class="seg" id="ovPos"><button data-v="tl" class="on">Слева сверху</button><button data-v="tr">Справа сверху</button><button data-v="bl">Слева снизу</button><button data-v="br">Справа снизу</button></div>
+          <span class="lbl">Размер</span>
+          <div class="seg" id="ovScale"><button data-v="0.85">Маленький</button><button data-v="1" class="on">Средний</button><button data-v="1.3">Крупный</button></div>
+          <span class="lbl">Что показывать</span>
+          <div class="row gap" id="ovShow">
+            <label class="pill-chk"><input type="checkbox" data-s="fps" checked><span>FPS</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="low" checked><span>1% low</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="graph" checked><span>График кадров</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="ft" checked><span>Время кадра</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="gpu" checked><span>Видеокарта</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="cpu" checked><span>Процессор</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="ram" checked><span>ОЗУ</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="vram" checked><span>Видеопамять</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="temp" checked><span>Температура (NVIDIA)</span></label>
+          </div>
+        </div>
+        <div class="card">
+          <b>Чтобы оверлей был виден</b>
+          <ul class="checks">
+            <li>В игре поставь режим экрана «Окно без рамки» или «Полноэкранный в окне». В эксклюзивном полноэкранном режиме Windows рисует игру поверх всех окон и оверлея не видно.</li>
+            <li>Пока оверлей включён, крестик сворачивает программу в трей, а не закрывает её. Выйти можно из меню значка в трее.</li>
+          </ul>
+          <b style="display:block;margin-top:14px">FPS без вопросов Windows</b>
+          <p class="hint" id="pmHint">Кадры считает PresentMon от Intel. Ему нужно право читать системные события. Без этого Windows каждый раз спрашивает разрешение администратора. Кнопка ниже один раз добавит тебя в группу «Пользователи журналов производительности», и вопросы прекратятся после перезахода в Windows.</p>
+          <button class="btn ghost small" id="pmAllow">Разрешить без вопросов</button>
+        </div>
+      </div>
     </section>
 
     <!-- ЗАМЕР FPS -->

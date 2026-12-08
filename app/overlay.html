@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'">
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+<div class="ov" id="ov">
+  <div class="top"><span id="game">ожидаю игру…</span></div>
+  <div class="fpsrow" data-k="fps"><b id="fps">—</b><span>FPS</span><em data-k="low">1% <i id="low">—</i></em></div>
+  <canvas id="graph" data-k="graph" width="226" height="34"></canvas>
+  <div class="grid">
+    <div data-k="ft"><span>кадр</span><b id="ft">—</b></div>
+    <div data-k="gpu"><span>GPU</span><b id="gpu">—</b></div>
+    <div data-k="cpu"><span>CPU</span><b id="cpu">—</b></div>
+    <div data-k="ram"><span>ОЗУ</span><b id="ram">—</b></div>
+    <div data-k="vram"><span>VRAM</span><b id="vram">—</b></div>
+    <div data-k="temp"><span>t° GPU</span><b id="temp">—</b></div>
+  </div>
+</div>
+<script src="overlay.js"></script>
+</body>
+</html>

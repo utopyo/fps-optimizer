@@ -242,3 +242,7 @@ details summary{cursor:pointer;list-style:none}
 .brand .logo{width:34px;height:34px;grid-row:span 2}
 .brand .ver{margin-top:0}
 .brand{font-size:15px;white-space:nowrap}
+.ovgrid{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin-top:16px}
+.ovgrid .checks li{display:block;color:var(--fog);padding-left:0}
+.ovgrid .checks li::before{display:none}
+@media (max-width:1100px){.ovgrid{grid-template-columns:1fr}}

@@ -94,6 +94,7 @@ function nav(v) {
   if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); } if (v === 'games') renderGames(); if (v === 'boost') { loadProcs(); if (!cleanLoaded) scanClean(); }
   if (v === 'home') renderHome();
   if (v === 'bench') renderBenchHist();
+  if (v === 'ov') ovRefresh();
   if (v === 'auto' && !AS.list && !AS.busy) asScan();
   document.querySelector('.main').scrollTop = 0;
 }
@@ -660,10 +661,11 @@ renderHome();
 
 // =============== v1.3 ===============
 const segVal = (id) => { const b = document.querySelector('#' + id + ' button.on'); return b ? b.dataset.v : null; };
-document.querySelectorAll('#benchLen, #benchDelay, #sdrGame, #asFilter').forEach((seg) => seg.addEventListener('click', (e) => {
+document.querySelectorAll('#benchLen, #benchDelay, #sdrGame, #asFilter, #ovPos, #ovScale').forEach((seg) => seg.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   if (seg.id === 'asFilter') renderAs();
+  if (seg.id === 'ovPos' || seg.id === 'ovScale') ovSave();
 }));
 
 // ---------- замер FPS ----------
@@ -845,3 +847,45 @@ $('asList').addEventListener('click', async (e) => {
   if (x.src === 'task') x.extra = (a === 'on' ? 'Ready' : 'Disabled') + '|' + String(x.extra || '').split('|')[1]; else x.off = a !== 'on';
   toast(a === 'on' ? 'Включено' : 'Отключено'); renderAs();
 });
+
+
+// =============== v1.4: оверлей ===============
+const OV_KEY = 'fpsopt-overlay';
+function ovCfg() { const show = {}; document.querySelectorAll('#ovShow [data-s]').forEach((i) => (show[i.dataset.s] = i.checked)); return { pos: segVal('ovPos'), scale: +segVal('ovScale'), show }; }
+function ovSave() { const c = ovCfg(); try { localStorage.setItem(OV_KEY, JSON.stringify(c)); } catch {} if (API.ovConfig) API.ovConfig(c); }
+(function ovLoad() {
+  let c = null; try { c = JSON.parse(localStorage.getItem(OV_KEY) || 'null'); } catch {}
+  if (!c) return;
+  document.querySelectorAll('#ovPos button').forEach((b) => b.classList.toggle('on', b.dataset.v === c.pos));
+  document.querySelectorAll('#ovScale button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(c.scale)));
+  document.querySelectorAll('#ovShow [data-s]').forEach((i) => { if (c.show && c.show[i.dataset.s] === false) i.checked = false; });
+})();
+document.querySelectorAll('#ovShow input').forEach((i) => i.addEventListener('change', ovSave));
+function ovRender(st) {
+  $('ovBtn').textContent = st.on ? 'Выключить оверлей' : 'Включить оверлей'; $('ovBtn').className = st.on ? 'btn ghost big' : 'btn big';
+  $('ovStatus').textContent = !st.on ? 'Выключен' : st.mode === 'nofps' ? 'Включён, но без FPS' : st.hidden ? 'Включён, сейчас спрятан' : 'Включён';
+  $('ovKey').textContent = String(st.hotkey || 'Control+Shift+O').replace('Control', 'Ctrl');
+}
+async function ovRefresh() {
+  if (API.ovState) ovRender(await API.ovState());
+  if (API.pmStatus) { const p = await API.pmStatus(); if (p.inGroup) { $('pmAllow').disabled = true; $('pmAllow').textContent = 'Уже разрешено'; } }
+}
+if (API.onOv) { API.onOv('state', ovRender); API.onOv('error', (t) => toast(t, true)); }
+$('ovBtn').addEventListener('click', async () => {
+  if (!API.ovStart) { toast('Оверлей работает только в Windows', true); return; }
+  const st = await API.ovState();
+  if (st.on) { await API.ovStop(); return; }
+  $('ovBtn').disabled = true; $('ovStatus').textContent = 'Запускаю…';
+  let r = await API.ovStart(ovCfg());
+  if (!r.ok && r.err === 'need-pm') { $('ovStatus').textContent = 'Скачиваю PresentMon с GitHub…'; const p = await API.benchPrepare(); if (p.ok) r = await API.ovStart(ovCfg()); else r = p; }
+  $('ovBtn').disabled = false;
+  if (!r.ok) { toast(r.err, true); ovRefresh(); return; }
+  toast('Оверлей включён. Запусти игру в режиме «Окно без рамки».');
+});
+$('pmAllow').addEventListener('click', async () => {
+  if (!API.pmAllow) return;
+  const r = await API.pmAllow();
+  if (r.ok) { toast('Готово. Выйди из Windows и зайди снова, и вопросы прекратятся.'); $('pmAllow').textContent = 'Разрешено, нужен перезаход в Windows'; $('pmAllow').disabled = true; }
+  else toast(r.err, true);
+});
+if (API.onBench) API.onBench('elevate', () => benchState('Windows спрашивает разрешение: нажми «Да». Чтобы больше не спрашивала, на странице «Оверлей» нажми «Разрешить без вопросов».', 0));

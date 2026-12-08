@@ -2,7 +2,7 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 let win;
 function createWindow() {
@@ -18,15 +18,32 @@ app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());
 
 // ---------- PowerShell ----------
+// Скрипты пишутся в обычные .ps1-файлы и запускаются через -File. Без -EncodedCommand:
+// закодированные команды PowerShell — частый повод для ложных срабатываний антивирусов.
+const PS_PRE = '[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference="SilentlyContinue";\r\n';
+let psN = 0;
+function psFile(script, pre = PS_PRE) {
+  const dir = path.join(app.getPath('userData'), 'ps'); fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, `s${process.pid}-${Date.now()}-${psN++}.ps1`);
+  fs.writeFileSync(f, '﻿' + pre + script, 'utf8'); // BOM: иначе Windows PowerShell 5.1 ломает кириллицу
+  return f;
+}
+const PS_ARGS = (f) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', f];
 function ps(script, timeout = 30000) {
   return new Promise((resolve) => {
-    const full = '[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference="SilentlyContinue";' + script;
-    const enc = Buffer.from(full, 'utf16le').toString('base64');
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
-      { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 },
-      (err, stdout) => resolve({ ok: !err, out: (stdout || '').toString().trim(), err: err ? String(err.message || err) : null }));
+    let f; try { f = psFile(script); } catch (e) { return resolve({ ok: false, out: '', err: String(e.message || e) }); }
+    execFile('powershell.exe', PS_ARGS(f), { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => { try { fs.unlinkSync(f); } catch {} resolve({ ok: !err, out: (stdout || '').toString().trim(), err: err ? String(err.message || err) : null }); });
   });
 }
+function psSpawn(script) {
+  const f = psFile(script);
+  const p = spawn('powershell.exe', PS_ARGS(f), { windowsHide: true });
+  p.on('exit', () => { try { fs.unlinkSync(f); } catch {} });
+  return p;
+}
+// старые файлы скриптов, если программа закрылась аварийно
+app.whenReady().then(() => { try { const d = path.join(app.getPath('userData'), 'ps'); for (const n of fs.readdirSync(d)) { const f = path.join(d, n); if (Date.now() - fs.statSync(f).mtimeMs > 86400000) fs.unlinkSync(f); } } catch {} });
 
 const HW_SCRIPT = `
 $gpus = @(Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,CurrentRefreshRate,CurrentHorizontalResolution,CurrentVerticalResolution,DriverVersion)
@@ -215,12 +232,13 @@ ipcMain.handle('util:url', (_e, u) => {
 ipcMain.handle('util:platform', () => process.platform);
 
 // =============== v1.1: новые функции ===============
-const { spawn } = require('child_process');
 const os = require('os');
 
 // ---------- монитор нагрузки (CIM-классы не зависят от языка Windows) ----------
 let mon = null;
 const MON_SCRIPT = `
+$nv = (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+$i = 0; $temp = $null; $clk = $null
 while ($true) {
   $g = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | Where-Object { $_.Name -like '*engtype_3D*' }
   $gpu = ($g | Measure-Object -Property UtilizationPercentage -Sum).Sum
@@ -229,29 +247,31 @@ while ($true) {
   $core = ($p | Where-Object Name -ne '_Total' | Measure-Object -Property PercentProcessorTime -Maximum).Maximum
   $mem = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
   $vr = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Measure-Object -Property DedicatedUsage -Maximum).Maximum
-  $o = [pscustomobject]@{ gpu = [math]::Min(100, [double]$gpu); cpu = [double]$tot; core = [double]$core; avail = [double]$mem; vram = [double]$vr }
+  if ($nv -and ($i % 3 -eq 0)) { $q = & $nv --query-gpu=temperature.gpu,clocks.gr --format=csv,noheader,nounits 2>$null | Select-Object -First 1; if ($q) { $a = $q -split ','; $temp = [double]$a[0]; $clk = [double]$a[1] } }
+  $i++
+  $o = [pscustomobject]@{ gpu = [math]::Min(100, [double]$gpu); cpu = [double]$tot; core = [double]$core; avail = [double]$mem; vram = [double]$vr; temp = $temp; clk = $clk }
   [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush()
-  Start-Sleep -Milliseconds 600
+  Start-Sleep -Milliseconds 700
 }`;
-ipcMain.handle('mon:start', (e) => {
-  if (process.platform !== 'win32') return { ok: false, err: 'Только Windows' };
-  if (mon) return { ok: true };
-  const enc = Buffer.from('[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference="SilentlyContinue";' + MON_SCRIPT, 'utf16le').toString('base64');
-  mon = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true });
-  let buf = '';
-  const sender = e.sender;
+// монитор нагрузки нужен и странице «Монитор», и оверлею: один процесс на всех
+const monSubs = new Set(); let monLast = null;
+function monEnsure() {
+  if (mon || process.platform !== 'win32') return;
+  mon = psSpawn(MON_SCRIPT); let buf = '';
   mon.stdout.on('data', (d) => {
     buf += d.toString(); let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
       if (!line.startsWith('{')) continue;
-      try { if (!sender.isDestroyed()) sender.send('mon:data', JSON.parse(line)); } catch {}
+      try { monLast = JSON.parse(line); } catch { continue; }
+      for (const wc of monSubs) { try { if (!wc.isDestroyed()) wc.send('mon:data', monLast); else monSubs.delete(wc); } catch {} }
     }
   });
-  mon.on('exit', () => { mon = null; try { if (!sender.isDestroyed()) sender.send('mon:stopped'); } catch {} });
-  return { ok: true };
-});
-ipcMain.handle('mon:stop', () => { if (mon) { try { mon.kill(); } catch {} mon = null; } return true; });
+  mon.on('exit', () => { mon = null; for (const wc of monSubs) { try { if (!wc.isDestroyed()) wc.send('mon:stopped'); } catch {} } monSubs.clear(); });
+}
+function monSub(wc, on) { if (on) { monSubs.add(wc); monEnsure(); } else { monSubs.delete(wc); if (!monSubs.size && mon && !ov.on) { try { mon.kill(); } catch {} mon = null; } } }
+ipcMain.handle('mon:start', (e) => { if (process.platform !== 'win32') return { ok: false, err: 'Только Windows' }; monSub(e.sender, true); return { ok: true }; });
+ipcMain.handle('mon:stop', (e) => { monSub(e.sender, false); return true; });
 app.on('before-quit', () => { if (mon) try { mon.kill(); } catch {} });
 
 // ---------- процессы ----------
@@ -455,32 +475,79 @@ while ($true) {
   Start-Sleep -Milliseconds 700
 }`;
 let bench = null;
-function stopBench() { if (bench && bench.sampler) { try { bench.sampler.kill(); } catch {} } }
+function stopBench() { if (bench) { if (bench.sampler) { try { bench.sampler.kill(); } catch {} } if (bench.pm) bench.pm.stop(); } }
+
+// Запуск PresentMon. Сначала без прав администратора: так работает, если пользователь в группе
+// «Пользователи журналов производительности» (кнопка «Разрешить без вопросов»). Иначе — один запрос Windows.
+// onLine получает строки CSV, onEnd вызывается, когда PresentMon закончил.
+function startPM({ session, extra = [], timed = 0, onLine, onEnd, onElevate }) {
+  const base = ['--stop_existing_session', '--session_name', session, '--no_console_stats', '--exclude', 'dwm.exe', ...extra];
+  if (timed) base.push('--timed', String(timed), '--terminate_after_timed');
+  const h = { stopped: false, mode: 'user', stop() {}, ended: false };
+  const end = (info) => { if (h.ended) return; h.ended = true; onEnd && onEnd(info || {}); };
+  let gotHeader = false; let buf = '';
+  const feed = (txt) => { buf += txt; let k; while ((k = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, k).replace(/\r$/, ''); buf = buf.slice(k + 1); if (!l) continue; if (!gotHeader && l.startsWith('Application')) gotHeader = true; if (gotHeader) onLine(l); } };
+  const t0 = Date.now();
+  const child = spawn(pmPath(), [...base, '--output_stdout'], { windowsHide: true });
+  h.stop = () => { h.stopped = true; try { child.kill(); } catch {} };
+  child.stdout.on('data', (d) => feed(d.toString()));
+  child.on('error', () => {});
+  child.on('exit', () => {
+    if (gotHeader || h.stopped) return end({ mode: 'user' });
+    if (Date.now() - t0 > 20000) return end({ mode: 'user', err: 'PresentMon завершился' });
+    // нет прав: запускаем через UAC, PresentMon пишет в файл, мы его читаем
+    h.mode = 'admin'; onElevate && onElevate();
+    const dir = benchDir(); ofs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${session}-${Date.now()}.csv`), flag = file + '.stop', done = file + '.done';
+    const argStr = [...base, '--output_file', file].map((a) => /\s/.test(a) ? `"${a}"` : a).join(' ');
+    const wrap = `$p = Start-Process -FilePath ${psq(pmPath())} -ArgumentList ${psq(argStr)} -WindowStyle Hidden -PassThru
+while (-not $p.HasExited) { if ((Test-Path ${psq(flag)}) -or -not (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; break }; Start-Sleep -Milliseconds 400 }
+Set-Content -LiteralPath ${psq(done)} -Value 'done'`;
+    psAdmin(wrap, false).then((r) => {
+      if (!r.ok) return end({ mode: 'admin', cancelled: true });
+      let pos = 0; gotHeader = false; buf = '';
+      const tick = setInterval(() => {
+        try { const st = ofs.statSync(file); if (st.size > pos) { const fd = ofs.openSync(file, 'r'); const b = Buffer.alloc(st.size - pos); ofs.readSync(fd, b, 0, b.length, pos); ofs.closeSync(fd); pos = st.size; feed(b.toString('utf8')); } } catch {}
+        if (ofs.existsSync(done)) { clearInterval(tick); for (const f of [file, flag, done, r.file]) { try { ofs.unlinkSync(f); } catch {} } end({ mode: 'admin' }); }
+      }, 400);
+      h.stop = () => { h.stopped = true; if (!h.ended) { try { ofs.writeFileSync(flag, 'stop'); } catch {} } };
+      if (h.stopped) h.stop();
+    });
+  });
+  return h;
+}
+
 ipcMain.handle('bench:start', async (e, { seconds = 90, delay = 0 } = {}) => {
   if (process.platform !== 'win32') return { ok: false, err: 'Замер работает только в Windows' };
-  if (bench && bench.running) return { ok: false, err: 'Замер уже идёт' };
+  if (bench) return { ok: false, err: 'Замер уже идёт' };
   const sec = Math.max(15, Math.min(600, Math.round(seconds))); const del = Math.max(0, Math.min(60, Math.round(delay)));
-  ofs.mkdirSync(benchDir(), { recursive: true });
-  const csv = path.join(benchDir(), `rec-${Date.now()}.csv`);
   const sender = e.sender;
-  const enc = Buffer.from('[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference="SilentlyContinue";' + SAMPLER, 'utf16le').toString('base64');
-  const sampler = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true });
-  bench = { running: true, csv, samples: [], sampler, sec, start: Date.now() + del * 1000 };
-  let buf = '';
-  sampler.stdout.on('data', (d) => { buf += d.toString(); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l.startsWith('{')) { try { bench && bench.samples.push(JSON.parse(l)); } catch {} } } });
-  const args = `--output_file "${csv}" --timed ${sec} --terminate_after_timed --no_console_stats --stop_existing_session --session_name FPSOptimizer --date_time --exclude dwm.exe` + (del ? ` --delay ${del}` : '');
-  // PresentMon читает события Windows и требует прав администратора: Windows один раз спросит разрешение
-  const run = ps(`try { $p = Start-Process -FilePath ${psq(pmPath())} -ArgumentList ${psq(args)} -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop; $p.WaitForExit(); 'EXIT ' + $p.ExitCode } catch { 'CANCEL ' + $_.Exception.Message }`, (sec + del + 120) * 1000);
+  const sampler = psSpawn(SAMPLER);
+  const lines = [];
+  bench = { samples: [], sampler, sec, start: Date.now() + del * 1000 };
+  let sbuf = '';
+  sampler.stdout.on('data', (d) => { sbuf += d.toString(); let i; while ((i = sbuf.indexOf('\n')) >= 0) { const l = sbuf.slice(0, i).trim(); sbuf = sbuf.slice(i + 1); if (l.startsWith('{')) { try { bench && bench.samples.push(JSON.parse(l)); } catch {} } } });
   const tick = setInterval(() => { if (!sender.isDestroyed() && bench) sender.send('bench:progress', { elapsed: Math.max(0, Math.round((Date.now() - bench.start) / 1000)), total: sec }); }, 1000);
-  run.then((r) => {
-    clearInterval(tick); const b = bench; stopBench(); bench = null;
-    if (/^CANCEL/.test(r.out)) { if (!sender.isDestroyed()) sender.send('bench:done', { ok: false, err: 'Замер отменён: без прав администратора PresentMon не видит кадры игры.' }); return; }
-    let res;
-    try { res = analyzeBench(ofs.readFileSync(b.csv, 'utf8'), b.samples, b.start); } catch (err) { res = { ok: false, err: 'PresentMon не записал кадры. Игра была открыта на переднем плане? ' + (err.message || '') }; }
-    try { ofs.unlinkSync(b.csv); } catch {}
-    if (!sender.isDestroyed()) sender.send('bench:done', res);
-  });
+  bench.pm = startPM({ session: 'FPSOptimizer', timed: sec, extra: ['--date_time', ...(del ? ['--delay', String(del)] : [])],
+    onLine: (l) => lines.push(l),
+    onElevate: () => { if (!sender.isDestroyed()) sender.send('bench:elevate'); },
+    onEnd: (info) => {
+      clearInterval(tick); const b = bench; stopBench(); bench = null;
+      if (info.cancelled) { if (!sender.isDestroyed()) sender.send('bench:done', { ok: false, err: 'Замер отменён: без разрешения PresentMon не видит кадры игры. Чтобы Windows больше не спрашивала, нажми «Разрешить без вопросов».' }); return; }
+      let res;
+      try { res = analyzeBench(lines.join('\n'), b.samples, b.start); } catch (err) { res = { ok: false, err: 'Кадров игры не записалось. Игра была открыта во время замера? ' + (err.message || '') }; }
+      if (!sender.isDestroyed()) sender.send('bench:done', res);
+    } });
   return { ok: true, seconds: sec };
+});
+// разрешить PresentMon работать без запроса администратора: добавить пользователя в группу «Пользователи журналов производительности»
+ipcMain.handle('pm:allow', async () => {
+  const r = await psAdmin(`Add-LocalGroupMember -SID 'S-1-5-32-559' -Member ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -ErrorAction SilentlyContinue; 'ok'`);
+  return r.ok ? { ok: true } : { ok: false, err: r.cancelled ? 'Нужно разрешение администратора' : 'Не получилось' };
+});
+ipcMain.handle('pm:status', async () => {
+  const r = await ps(`[bool](([Security.Principal.WindowsIdentity]::GetCurrent()).Groups | Where-Object { $_.Value -eq 'S-1-5-32-559' })`);
+  return { inGroup: /True/i.test(r.out) };
 });
 ipcMain.handle('bench:cancel', () => { stopBench(); return true; });
 app.on('before-quit', stopBench);
@@ -628,10 +695,11 @@ ipcMain.handle('as:scan', async () => {
   try { return { ok: true, list: [].concat(JSON.parse(r.out || '[]')).filter(Boolean) }; } catch (e) { return { ok: false, err: 'Не удалось прочитать автозагрузку' }; }
 });
 // запуск PowerShell с правами администратора (Windows спросит разрешение)
-async function psAdmin(script) {
-  const enc = Buffer.from('$ErrorActionPreference="Stop";' + script, 'utf16le').toString('base64');
-  const r = await ps(`try { $p = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${enc}' -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop; 'EXIT ' + $p.ExitCode } catch { 'CANCEL' }`, 120000);
-  return { ok: /^EXIT 0/.test(r.out), cancelled: r.out.startsWith('CANCEL') };
+async function psAdmin(script, wait = true) {
+  const f = psFile(script, '$ErrorActionPreference="Stop";\r\n');
+  const r = await ps(`try { $p = Start-Process powershell.exe -ArgumentList ${psq(`-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${f}"`)} -Verb RunAs -WindowStyle Hidden -PassThru${wait ? ' -Wait' : ''} -ErrorAction Stop; 'EXIT ' + $p.ExitCode } catch { 'CANCEL' }`, wait ? 120000 : 30000);
+  if (wait) { try { fs.unlinkSync(f); } catch {} }
+  return { ok: wait ? /^EXIT 0/.test(r.out) : /^EXIT/.test(r.out), cancelled: r.out.startsWith('CANCEL'), file: f };
 }
 // отключение так же, как в Диспетчере задач: запись в StartupApproved, всё обратимо
 ipcMain.handle('as:toggle', async (_e, { src, key, name, enable }) => {
@@ -655,3 +723,90 @@ ipcMain.handle('as:hash', async (_e, file) => {
   const r = await ps(`(Get-FileHash -Algorithm SHA256 -LiteralPath ${psq(file)}).Hash`);
   return /^[0-9A-F]{64}$/i.test(r.out) ? { ok: true, sha: r.out.toLowerCase() } : { ok: false };
 });
+
+
+// =============== v1.4: оверлей FPS поверх игры ===============
+// Отдельное прозрачное окно поверх всех окон. Ничего не встраивается в игру, поэтому античиты его не трогают.
+// Работает в режиме «Окно без рамки» / «Полноэкранный в окне». В эксклюзивном полноэкранном режиме Windows может его не показать.
+const { globalShortcut, screen, Tray, Menu } = require('electron');
+const ov = { on: false, win: null, pm: null, cfg: { pos: 'tl', scale: 1, hotkey: 'Control+Shift+O', show: { fps: true, low: true, ft: true, graph: true, gpu: true, cpu: true, ram: true, vram: true, temp: true } }, apps: new Map(), timer: null, hidden: false, mode: '' };
+let tray = null, quitting = false;
+app.on('before-quit', () => { quitting = true; });
+function ovBroadcast() { if (win && !win.isDestroyed()) win.webContents.send('ov:state', { on: ov.on, hidden: ov.hidden, mode: ov.mode, hotkey: ov.cfg.hotkey }); }
+function ovPlace() {
+  if (!ov.win) return; const d = screen.getPrimaryDisplay().bounds; const sc = ov.cfg.scale || 1;
+  const w = Math.round(250 * sc), h = Math.round(190 * sc), m = 12;
+  const x = /l$/.test(ov.cfg.pos) ? d.x + m : d.x + d.width - w - m, y = /^t/.test(ov.cfg.pos) ? d.y + m : d.y + d.height - h - m;
+  ov.win.setBounds({ x, y, width: w, height: h });
+}
+function ovCreate() {
+  ov.win = new BrowserWindow({ width: 250, height: 190, transparent: true, frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false, alwaysOnTop: true, backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
+  ov.win.setAlwaysOnTop(true, 'screen-saver'); ov.win.setIgnoreMouseEvents(true); ov.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  ov.win.loadFile(path.join(__dirname, 'overlay.html'));
+  ov.win.webContents.once('did-finish-load', () => { ov.win.webContents.send('ov:cfg', ov.cfg); if (!ov.hidden) ov.win.showInactive(); });
+  ovPlace(); monSub(ov.win.webContents, true);
+}
+function ovFrame(line) {
+  // строки CSV: запоминаем индексы столбцов по заголовку
+  if (line.startsWith('Application')) { const h = parseCsvLine(line); ov.ix = { app: h.indexOf('Application'), ms: h.indexOf('MsBetweenPresents') }; return; }
+  if (!ov.ix) return; const c = parseCsvLine(line); const name = c[ov.ix.app]; if (!name || NOT_GAME.has(name.toLowerCase())) return;
+  const ms = parseFloat(c[ov.ix.ms]); if (!(ms > 0) || ms > 5000) return;
+  let a = ov.apps.get(name); if (!a) ov.apps.set(name, (a = { ms: [], seen: 0 }));
+  a.ms.push(ms); a.seen = Date.now(); if (a.ms.length > 6000) a.ms.splice(0, a.ms.length - 6000);
+}
+function ovStats() {
+  const now = Date.now(); let best = null, bestN = 0;
+  for (const [name, a] of ov.apps) { if (now - a.seen > 2500) { if (now - a.seen > 30000) ov.apps.delete(name); continue; } if (a.ms.length > bestN) { best = name; bestN = a.ms.length; } }
+  const m = monLast || {}; const totalMb = os.totalmem() / 1048576;
+  const out = { mode: ov.mode, gpu: m.gpu, cpu: m.cpu, ram: m.avail != null ? Math.round((1 - m.avail / totalMb) * 100) : null, vram: m.vram != null ? Math.round(m.vram / 1073741824 * 10) / 10 : null, temp: m.temp, clk: m.clk };
+  if (best) {
+    const ms = ov.apps.get(best).ms; let sum = 0, k = ms.length - 1, n1 = 0; while (k >= 0 && sum < 1000) { sum += ms[k--]; n1++; }
+    let sum10 = 0, j = ms.length - 1; const last10 = []; while (j >= 0 && sum10 < 10000) { sum10 += ms[j]; last10.push(ms[j--]); }
+    last10.sort((x, y) => y - x); const w = last10.slice(0, Math.max(1, Math.round(last10.length * 0.01)));
+    Object.assign(out, { game: best.replace(/\.exe$/i, ''), fps: Math.round(n1 / sum * 1000), ft: Math.round(sum / n1 * 10) / 10, low: Math.round(1000 / (w.reduce((x, y) => x + y, 0) / w.length)), graph: ms.slice(-150).map((x) => Math.round(x * 10) / 10) });
+  }
+  return out;
+}
+async function ovStart(cfg) {
+  if (process.platform !== 'win32') return { ok: false, err: 'Оверлей работает только в Windows' };
+  if (cfg) ov.cfg = { ...ov.cfg, ...cfg, show: { ...ov.cfg.show, ...(cfg.show || {}) } };
+  if (ov.on) { ovApplyCfg(); return { ok: true }; }
+  const sender = win && win.webContents;
+  if (!(ofs.existsSync(pmPath()) && await pmSignatureOk(pmPath()))) return { ok: false, err: 'need-pm' };
+  ov.on = true; ov.hidden = false; ov.apps.clear(); ov.ix = null; ov.mode = 'user';
+  ovCreate(); ovHotkey(); ensureTray();
+  ov.pm = startPM({ session: 'FPSOptimizerLive', onLine: ovFrame, onElevate: () => { ov.mode = 'admin'; ovBroadcast(); },
+    onEnd: (info) => { if (info.cancelled && sender && !sender.isDestroyed()) sender.send('ov:error', 'Без разрешения Windows оверлей показывает только нагрузку, без FPS. Нажми «Разрешить без вопросов», чтобы FPS работал всегда.'); if (ov.on) ov.mode = 'nofps'; ovBroadcast(); } });
+  ov.timer = setInterval(() => { if (ov.win && !ov.win.isDestroyed()) ov.win.webContents.send('ov:data', ovStats()); }, 500);
+  ovBroadcast(); return { ok: true };
+}
+function ovStop() {
+  if (!ov.on) return; ov.on = false; clearInterval(ov.timer); if (ov.pm) ov.pm.stop(); ov.pm = null;
+  if (ov.win && !ov.win.isDestroyed()) { monSub(ov.win.webContents, false); ov.win.destroy(); } ov.win = null;
+  try { globalShortcut.unregisterAll(); } catch {} ovBroadcast(); updateTray();
+}
+function ovToggleVisible() { if (!ov.on || !ov.win) return; ov.hidden = !ov.hidden; if (ov.hidden) ov.win.hide(); else ov.win.showInactive(); ovBroadcast(); updateTray(); }
+function ovHotkey() { try { globalShortcut.unregisterAll(); globalShortcut.register(ov.cfg.hotkey, ovToggleVisible); } catch {} }
+function ovApplyCfg() { ovPlace(); if (ov.win) ov.win.webContents.send('ov:cfg', ov.cfg); ovHotkey(); }
+function ensureTray() {
+  if (tray) return updateTray();
+  try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('FPS Optimizer'); tray.on('click', () => { if (win) { win.show(); win.focus(); } }); updateTray(); } catch {}
+}
+function updateTray() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Открыть FPS Optimizer', click: () => { if (win) { win.show(); win.focus(); } } },
+    { label: ov.on ? (ov.hidden ? 'Показать оверлей' : 'Спрятать оверлей') : 'Включить оверлей', click: () => (ov.on ? ovToggleVisible() : ovStart()) },
+    ...(ov.on ? [{ label: 'Выключить оверлей', click: ovStop }] : []),
+    { type: 'separator' }, { label: 'Выход', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+// пока работает оверлей, крестик прячет окно в трей, а не закрывает программу
+app.on('browser-window-created', (_e, w) => { w.on('close', (ev) => { if (w === win && ov.on && !quitting) { ev.preventDefault(); w.hide(); if (tray) tray.displayBalloon && tray.displayBalloon({ title: 'FPS Optimizer', content: 'Оверлей работает. Программа свернулась в трей.' }); } }); });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} });
+ipcMain.handle('ov:start', (_e, cfg) => ovStart(cfg));
+ipcMain.handle('ov:stop', () => { ovStop(); return true; });
+ipcMain.handle('ov:config', (_e, cfg) => { ov.cfg = { ...ov.cfg, ...cfg, show: { ...ov.cfg.show, ...(cfg.show || {}) } }; if (ov.on) ovApplyCfg(); return true; });
+ipcMain.handle('ov:state', () => ({ on: ov.on, hidden: ov.hidden, mode: ov.mode, hotkey: ov.cfg.hotkey }));
+module.exports.ovStats = ovStats; module.exports.ovFrame = ovFrame; module.exports.ov = ov;

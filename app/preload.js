@@ -15,5 +15,8 @@ contextBridge.exposeInMainWorld('api', {
   sdr: call('net:sdr'), onSdr: (cb) => ipcRenderer.on('net:sdrprogress', (_e, p) => cb(p)),
   cardSave: call('card:save'),
   asScan: call('as:scan'), asToggle: call('as:toggle'), asHash: call('as:hash'),
+  ovStart: call('ov:start'), ovStop: call('ov:stop'), ovConfig: call('ov:config'), ovState: call('ov:state'),
+  onOv: (ev, cb) => ipcRenderer.on('ov:' + ev, (_e, d) => cb(d)),
+  pmAllow: call('pm:allow'), pmStatus: call('pm:status'),
   twStatus: call('tw:status'), twMouse: call('tw:mouse'), twDvr: call('tw:dvr'), twUltimate: call('tw:ultimate'), twVisual: call('tw:visual'), twStartup: call('tw:startup'),
 });
