@@ -10,5 +10,10 @@ contextBridge.exposeInMainWorld('api', {
   cleanScan: call('clean:scan'), cleanRun: call('clean:run'),
   ping: call('net:ping'), flushDns: call('net:flushdns'),
   updCheck: call('upd:check'), updInstall: call('upd:install'), updVersion: call('upd:version'), updPage: call('upd:page'), updBootInfo: call('upd:bootinfo'), onUpdProgress: (cb) => ipcRenderer.on('upd:progress', (_e, p) => cb(p)),
+  benchPrepare: call('bench:prepare'), benchStart: call('bench:start'), benchCancel: call('bench:cancel'),
+  onBench: (ev, cb) => ipcRenderer.on('bench:' + ev, (_e, d) => cb(d)),
+  sdr: call('net:sdr'), onSdr: (cb) => ipcRenderer.on('net:sdrprogress', (_e, p) => cb(p)),
+  cardSave: call('card:save'),
+  asScan: call('as:scan'), asToggle: call('as:toggle'), asHash: call('as:hash'),
   twStatus: call('tw:status'), twMouse: call('tw:mouse'), twDvr: call('tw:dvr'), twUltimate: call('tw:ultimate'), twVisual: call('tw:visual'), twStartup: call('tw:startup'),
 });

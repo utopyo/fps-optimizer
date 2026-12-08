@@ -78,7 +78,7 @@ function renderSide() {
     <div><i>RAM</i><b>${ST.pc.ram} ГБ</b></div>
     <div><i>VRAM</i><b>${ST.pc.vram} ГБ</b></div>
     <div><i>Экран</i><b>${ST.pc.res === '2160' ? '4K' : ST.pc.res === '768' ? '1366×768' : ST.pc.res + 'p'}, ${ST.pc.hz} Гц${ST.pc.laptop === '1' ? ', ноутбук' : ''}</b></div>`;
-  document.querySelectorAll('.seg').forEach((seg) => {
+  document.querySelectorAll('.seg[data-key]').forEach((seg) => {
     const k = seg.dataset.key; const val = k === 'goal' ? ST.goal : ST.pc[k];
     seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(val)));
   });
@@ -93,11 +93,13 @@ function nav(v) {
   $('modeBar').classList.toggle('on', v === 'games' || v === 'game');
   if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); } if (v === 'games') renderGames(); if (v === 'boost') { loadProcs(); if (!cleanLoaded) scanClean(); }
   if (v === 'home') renderHome();
+  if (v === 'bench') renderBenchHist();
+  if (v === 'auto' && !AS.list && !AS.busy) asScan();
   document.querySelector('.main').scrollTop = 0;
 }
 document.addEventListener('click', (e) => { const n = e.target.closest('[data-nav]'); if (n) nav(n.dataset.nav); });
 
-document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
+document.querySelectorAll('.seg[data-key]').forEach((seg) => seg.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (seg.dataset.key === 'goal') ST.goal = b.dataset.v; else ST.pc[seg.dataset.key] = b.dataset.v;
   save(); refresh();
@@ -654,3 +656,192 @@ renderHome();
 (async () => {
   if (API.updBootInfo) { const b = await API.updBootInfo(); if (b && b.failedUpdate) toast('Обновление не запустилось, поэтому открыта встроенная версия. Скачай свежий архив с GitHub.', true); }
 })();
+
+
+// =============== v1.3 ===============
+const segVal = (id) => { const b = document.querySelector('#' + id + ' button.on'); return b ? b.dataset.v : null; };
+document.querySelectorAll('#benchLen, #benchDelay, #sdrGame, #asFilter').forEach((seg) => seg.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  if (seg.id === 'asFilter') renderAs();
+}));
+
+// ---------- замер FPS ----------
+const BENCH_KEY = 'fpsopt-bench';
+const benchHist = () => { try { return JSON.parse(localStorage.getItem(BENCH_KEY) || '[]'); } catch { return []; } };
+const benchSave = (h) => { try { localStorage.setItem(BENCH_KEY, JSON.stringify(h.slice(0, 30))); } catch {} };
+let benchBusy = false;
+function benchState(t, pct) { $('benchState').innerHTML = t; const b = $('benchBar'); b.style.display = pct == null ? 'none' : ''; if (pct != null) b.firstElementChild.style.width = pct + '%'; }
+$('benchGo').addEventListener('click', async () => {
+  if (benchBusy) { await API.benchCancel(); benchBusy = false; $('benchGo').textContent = 'Начать замер'; benchState('Замер отменён.'); return; }
+  if (!API.benchPrepare) { toast('Замер работает только в Windows', true); return; }
+  benchBusy = true; $('benchGo').textContent = 'Отменить';
+  benchState('Готовлю PresentMon…', 0);
+  const p = await API.benchPrepare();
+  if (!p.ok) { benchBusy = false; $('benchGo').textContent = 'Начать замер'; benchState(esc(p.err)); return; }
+  const sec = +segVal('benchLen'), delay = +segVal('benchDelay');
+  const r = await API.benchStart({ seconds: sec, delay });
+  if (!r.ok) { benchBusy = false; $('benchGo').textContent = 'Начать замер'; benchState(esc(r.err)); return; }
+  benchState(`Переключись в игру. Запись начнётся через ${delay} с и продлится ${Math.round(sec / 60)} мин. Если Windows спросит разрешение, нажми «Да».`, 0);
+});
+if (API.onBench) {
+  API.onBench('dl', (p) => benchState(`Скачиваю PresentMon с GitHub… ${p}%`, p));
+  API.onBench('progress', ({ elapsed, total }) => { if (benchBusy) benchState(elapsed <= 0 ? 'Сейчас начнётся запись. Играй как обычно.' : `Идёт запись: ${elapsed} из ${total} с. Играй как обычно.`, Math.min(100, elapsed / total * 100)); });
+  API.onBench('done', (r) => {
+    benchBusy = false; $('benchGo').textContent = 'Начать замер';
+    if (!r.ok) { benchState(esc(r.err)); return; }
+    r.id = Date.now(); r.date = new Date().toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    r.label = $('benchLabel').value.trim() || (benchHist().some((x) => x.app === r.app) ? 'после' : 'до');
+    benchSave([r, ...benchHist()]); benchState('Готово. Результат ниже.');
+    $('benchResult').innerHTML = benchCard(r, true); drawFrames(r); renderBenchHist(); toast('Замер готов');
+  });
+}
+const EXE_GAME = { cs2: 'Counter-Strike 2', dota2: 'Dota 2', project8: 'Deadlock', 'valorant-win64-shipping': 'Valorant', r5apex: 'Apex Legends', r5apex_dx12: 'Apex Legends', 'fortniteclient-win64-shipping': 'Fortnite',
+  javaw: 'Minecraft Java', robloxplayerbeta: 'Roblox', gta5: 'GTA V', gta5_enhanced: 'GTA V', rustclient: 'Rust', tslgame: 'PUBG: Battlegrounds', overwatch: 'Overwatch 2', rainbowsix: 'Rainbow Six Siege', 'marvel-win64-shipping': 'Marvel Rivals',
+  discovery: 'The Finals', escapefromtarkov: 'Escape from Tarkov', hl2: 'Team Fortress 2', 'league of legends': 'League of Legends', cyberpunk2077: 'Cyberpunk 2077', eldenring: 'Elden Ring', genshinimpact: 'Genshin Impact', warframe: 'Warframe',
+  'pioneergame': 'ARC Raiders', bf6: 'Battlefield 6', aces: 'War Thunder', worldoftanks: 'Мир танков / World of Tanks', 'repo': 'R.E.P.O.', peak: 'PEAK', 'schedule i': 'Schedule I' };
+const gameName = (exe) => EXE_GAME[String(exe).replace(/\.exe$/i, '').toLowerCase()] || String(exe).replace(/\.exe$/i, '');
+function benchCard(r, full) {
+  const fz = r.freezes ? `<b>${r.freezes}</b> фризов (${r.perMin} в минуту)` : '<span class="verdict-ok">фризов нет</span>';
+  const blame = r.blame && r.blame.length ? `<div style="margin-top:8px">Чаще всего во время фризов работали: ${r.blame.map(([n, c]) => `<b>${esc(n)}</b> (${c})`).join(', ')}. Закрой их перед игрой или отключи в «Автозагрузке».</div>` : (r.freezes ? '<div class="hint" style="margin-top:8px">Во время фризов фоновые программы не нагружали ПК: причина в самой игре, драйвере или подгрузке карты.</div>' : '');
+  const ev = full && r.events.length ? `<details style="margin-top:10px"><summary class="link">Все фризы</summary><ul class="checks">${r.events.map((e) => `<li class="bad">${Math.floor(e.at / 60)}:${String(e.at % 60).padStart(2, '0')} — кадр ${e.ms} мс${e.who.length ? ': ' + e.who.map((w) => `${esc(w.n)} (${w.mb ? w.mb + ' МБ/с диска' : ''}${w.mb && w.c ? ', ' : ''}${w.c ? w.c + '% процессора' : ''})`).join(', ') : ''}</li>`).join('')}</ul></details>` : '';
+  return `<div class="card bres"><div class="row between"><div><b>${esc(gameName(r.app))}</b> <span class="hint">${esc(r.app)}, ${esc(r.date || '')}, ${r.dur} с</span></div><span class="pill">${esc(r.label || '')}</span></div>
+    <div class="bnums"><div><b>${r.avg}</b><span>средний FPS</span></div><div><b>${r.low1}</b><span>1% low</span></div><div><b>${r.low01}</b><span>0.1% low</span></div><div><b>${Math.round(r.med * 10) / 10}</b><span>мс на кадр, медиана</span></div></div>
+    ${full ? `<canvas id="frameChart" height="150"></canvas><div class="hint">Время каждого кадра. Пики выше красной линии (${r.thr} мс) — фризы.</div>` : ''}
+    <div style="margin-top:10px">${fz}</div>${blame}${ev}</div>`;
+}
+function drawFrames(r) {
+  const cv = $('frameChart'); if (!cv) return; const dpr = devicePixelRatio; const w = (cv.width = cv.clientWidth * dpr), h = (cv.height = 150 * dpr);
+  const ctx = cv.getContext('2d'); const top = Math.max(r.thr * 1.6, ...r.series.map((x) => Math.min(x, r.thr * 4)));
+  const y = (v) => h - Math.min(v, top) / top * (h - 8) - 4;
+  ctx.strokeStyle = '#ff5534'; ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.beginPath(); ctx.moveTo(0, y(r.thr)); ctx.lineTo(w, y(r.thr)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = '#66d1ff'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath();
+  r.series.forEach((v, i) => { const xx = i / Math.max(1, r.series.length - 1) * w; i ? ctx.lineTo(xx, y(v)) : ctx.moveTo(xx, y(v)); }); ctx.stroke();
+}
+function renderBenchHist() {
+  const h = benchHist();
+  $('benchHist').innerHTML = h.length ? h.map((r) => `<label class="witem"><input type="checkbox" data-bid="${r.id}" style="accent-color:var(--ice)"><div><div class="wt">${esc(gameName(r.app))} <span class="pill">${esc(r.label)}</span></div>
+    <div class="wd">${esc(r.date)}: ${r.avg} FPS в среднем, 1% low ${r.low1}, фризов ${r.freezes}</div></div><button class="btn ghost small" data-bdel="${r.id}">Удалить</button></label>`).join('') : '<div class="empty">Замеров пока нет.</div>';
+}
+$('benchHist').addEventListener('click', (e) => { const d = e.target.closest('[data-bdel]'); if (!d) return; e.preventDefault(); benchSave(benchHist().filter((x) => String(x.id) !== d.dataset.bdel)); renderBenchHist(); });
+$('benchCompare').addEventListener('click', () => {
+  const ids = [...document.querySelectorAll('#benchHist input:checked')].map((i) => i.dataset.bid);
+  if (ids.length !== 2) { toast('Отметь ровно два замера', true); return; }
+  const [b, a] = benchHist().filter((x) => ids.includes(String(x.id))).sort((x, y) => x.id - y.id).reverse();
+  const before = a, after = b;
+  const d = (k, label) => { const x = before[k], y = after[k]; const pc = x ? Math.round((y - x) / x * 100) : 0; return `<div><b class="${pc === 0 ? '' : pc > 0 ? 'verdict-ok' : 'verdict-bad'}">${pc > 0 ? '+' : ''}${pc}%</b><span>${label}: ${x} → ${y}</span></div>`; };
+  const fz = `<div><b class="${after.perMin < before.perMin ? 'verdict-ok' : after.perMin > before.perMin ? 'verdict-bad' : ''}">${before.perMin} → ${after.perMin}</b><span>фризов в минуту</span></div>`;
+  $('benchCmp').innerHTML = `<div class="card bres"><b>«${esc(before.label)}» → «${esc(after.label)}»</b>${before.app !== after.app ? '<div class="warnbox">Это замеры разных игр, сравнение неточное.</div>' : ''}
+    <div class="bnums">${d('avg', 'средний FPS')}${d('low1', '1% low')}${d('low01', '0.1% low')}${fz}</div>
+    <div class="hint">1% low важнее среднего FPS: именно он отвечает за плавность. Для честного сравнения замеряй одну и ту же карту и сцену.</div></div>`;
+});
+
+// ---------- лучший сервер ----------
+if (API.onSdr) API.onSdr((p) => { $('sdrInfo').textContent = `Пингую серверы… ${p}%`; });
+$('sdrBtn').addEventListener('click', async () => {
+  if (!API.sdr) { toast('Работает только в программе', true); return; }
+  const appid = segVal('sdrGame');
+  $('sdrBtn').disabled = true; $('sdrInfo').textContent = 'Получаю список серверов у Steam…'; $('sdrRes').innerHTML = '';
+  const r = await API.sdr(appid); $('sdrBtn').disabled = false;
+  renderSdr(r, appid);
+});
+function renderSdr(r, appid) {
+  if (!r.ok) { $('sdrInfo').textContent = r.err; return; }
+  const ok = r.list.filter((x) => x.ping != null); $('sdrInfo').textContent = `Проверено дата-центров: ${r.list.length}`;
+  const best = ok[0];
+  const tip = !best ? 'Ни один сервер не ответил на пинг. Возможно, его блокирует роутер или антивирус.' :
+    appid === '730' ? `Лучший для тебя — <b>${esc(best.desc)}</b>, ${best.ping} мс. В CS2 открой Настройки → Игра → «Макс. допустимый пинг матчмейкинга» и поставь около ${Math.max(30, Math.ceil((best.ping + 25) / 5) * 5)}: тогда далёкие серверы не попадутся.` :
+    appid === '570' ? `Лучший для тебя — <b>${esc(best.desc)}</b>, ${best.ping} мс. В Dota 2 выбери этот регион в поиске игры: шестерёнка рядом с кнопкой «Играть» → регионы.` :
+    `Лучший для тебя — <b>${esc(best.desc)}</b>, ${best.ping} мс. Если игра даёт выбрать регион, выбирай этот.`;
+  const max = Math.max(60, ...ok.slice(0, 12).map((x) => x.ping));
+  $('sdrRes').innerHTML = `<div class="card"><div>${tip}</div><div class="srvlist">${r.list.slice(0, 14).map((x) => `<div class="srv"><span>${esc(x.desc)}</span><div class="bar"><i class="${x.ping == null ? 'hot' : x.ping > 90 ? 'hot' : x.ping > 50 ? 'warm' : ''}" style="width:${x.ping == null ? 0 : Math.max(3, x.ping / max * 100)}%"></i></div><b>${x.ping == null ? 'нет ответа' : x.ping + ' мс' + (x.loss ? `, потери ${x.loss}%` : '')}</b></div>`).join('')}</div></div>`;
+}
+
+// ---------- карточка ПК ----------
+$('cardBtn').addEventListener('click', async () => {
+  await document.fonts.ready;
+  const W = 1200, H = 630, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  c.fillStyle = '#151922'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#333b4b'; c.lineWidth = 2; c.strokeRect(1, 1, W - 2, H - 2);
+  c.fillStyle = '#8e97a9'; c.font = '500 22px Onest'; c.fillText('Мой ПК в FPS Optimizer', 60, 78);
+  c.fillStyle = '#e9ecf2'; let fs = 54; do { c.font = `700 ${fs}px Unbounded`; fs -= 2; } while (c.measureText(pcLevel()).width > 520 && fs > 24); c.fillText(pcLevel(), 60, 148);
+  const g = gpuObj(), cp = cpuObj();
+  c.font = '500 24px Onest'; c.fillStyle = '#e9ecf2';
+  [['Видеокарта', g ? g.full : ST.pc.gpu], ['Процессор', cp ? (cp.full || cp.name) : '—'], ['Память', ST.pc.ram + ' ГБ'], ['Монитор', (ST.pc.res === '2160' ? '4K' : ST.pc.res + 'p') + ', ' + ST.pc.hz + ' Гц']]
+    .forEach(([k, v], i) => { c.fillStyle = '#8e97a9'; c.fillText(k, 60, 210 + i * 40); c.fillStyle = '#e9ecf2'; c.fillText(String(v).slice(0, 34), 220, 210 + i * 40); });
+  let list = GAMES.filter((gm) => gm.id !== 'other' && gameDir(gm)); if (!list.length) list = POPULAR.map((id) => GAMES.find((gm) => gm.id === id)).filter(Boolean);
+  list = list.slice(0, 6);
+  list.forEach((gm, i) => {
+    const x = 640, y = 70 + i * 88, cx = ctxFor(gm), { lo, hi } = fpsNums(gm, cx), hz = cx.hz, top = Math.max(hz * 1.6, hi * 1.15, 90);
+    c.fillStyle = '#e9ecf2'; c.font = '600 22px Onest'; c.fillText(gm.name.slice(0, 26), x, y);
+    c.font = '700 26px Unbounded'; c.fillStyle = '#66d1ff'; const t = fpsFor(gm, cx); c.textAlign = 'right'; c.fillText(t, x + 500, y); c.textAlign = 'left';
+    const bx = x, by = y + 18, bw = 500; c.fillStyle = '#252b38'; c.fillRect(bx, by, bw, 8);
+    c.fillStyle = 'rgba(255,85,52,.45)'; c.fillRect(bx + hz / top * bw, by, bw - hz / top * bw, 8);
+    c.fillStyle = '#66d1ff'; c.fillRect(bx + lo / top * bw, by - 3, Math.max(6, (hi - lo) / top * bw), 14);
+    c.fillStyle = '#ff5534'; c.fillRect(bx + hz / top * bw - 1, by - 8, 3, 24);
+  });
+  c.fillStyle = '#8e97a9'; c.font = '400 18px Onest'; c.fillText('FPS — оценка по железу. Красная отметка — частота монитора.  github.com/utopyo/fps-optimizer', 60, H - 40);
+  const url = cv.toDataURL('image/png');
+  if (!API.cardSave) { toast('Сохранение работает в программе', true); return; }
+  const r = await API.cardSave(url);
+  if (r.ok) { toast('Картинка скопирована: вставь её в Discord (Ctrl+V)'); $('cardBtn').insertAdjacentHTML('afterend', ` <button class="link" data-show="${esc(r.path)}">Показать файл</button>`); }
+  else toast('Не получилось: ' + r.err, true);
+});
+document.addEventListener('click', (e) => { const s = e.target.closest('[data-show]'); if (s && API.showInFolder) API.showInFolder(s.dataset.show); });
+
+// ---------- скрытая автозагрузка ----------
+const AS = { list: null, busy: false };
+const SRC_NAME = { run: 'Реестр', runonce: 'Один запуск', policy: 'Политика', folder: 'Папка', task: 'Планировщик', service: 'Служба', winlogon: 'Winlogon', ifeo: 'IFEO', appinit: 'AppInit', wmi: 'WMI' };
+const HIDDEN_SRC = new Set(['runonce', 'policy', 'task', 'service', 'winlogon', 'ifeo', 'appinit', 'wmi']);
+function asRisk(x) {
+  const why = []; let lvl = 0; const cmd = String(x.cmd || ''), exe = String(x.exe || '');
+  const bad = (t) => { why.push(t); lvl = 2; }, warn = (t) => { why.push(t); lvl = Math.max(lvl, 1); };
+  if (['winlogon', 'ifeo', 'appinit', 'wmi'].includes(x.src)) bad({ winlogon: 'Изменён вход в Windows — так часто прячутся вирусы', ifeo: 'Подменяет запуск другой программы', appinit: 'Встраивается в каждую запущенную программу', wmi: 'Скрытая WMI-подписка: обычные программы так почти не делают' }[x.src]);
+  if (/powershell|pwsh/i.test(cmd) && /(-e(nc|ncodedcommand)?\s|-w(indowstyle)?\s+hidden|frombase64|iex|invoke-expression|downloadstring)/i.test(cmd)) bad('Скрытая или зашифрованная команда PowerShell');
+  if (/\bmshta(\.exe)?\b|\b(wscript|cscript)(\.exe)?\b/i.test(cmd)) warn('Запускает скрипт (VBS/JS/HTA)');
+  if (/\\(temp|tmp)\\/i.test(exe)) bad('Файл лежит во временной папке');
+  if (x.exe && !x.exists && !/^(rundll32|cmd|powershell|wscript|cscript)/i.test(exe.split('\\').pop())) warn('Файла нет — запись осталась от удалённой программы');
+  if (x.exists) {
+    if (/HashMismatch|NotTrusted|Incompatible/i.test(x.sig)) bad('Подпись файла повреждена или ненадёжна');
+    else if (x.sig !== 'Valid') { if (/\\appdata\\|\\programdata\\|\\users\\public\\/i.test(exe)) warn('Нет цифровой подписи, лежит в AppData или ProgramData'); else warn('Нет цифровой подписи'); }
+    if (x.hiddenFile) warn('Файл скрыт');
+  }
+  if (x.src === 'task' && /\|True$/.test(x.extra || '')) warn('Задача помечена как скрытая');
+  return { lvl, why };
+}
+async function asScan() {
+  if (!API.asScan) { $('asInfo').textContent = 'Работает только в Windows'; return; }
+  AS.busy = true; $('asScan').disabled = true; $('asInfo').textContent = 'Проверяю реестр, папки, планировщик, службы… до минуты';
+  const r = await API.asScan(); AS.busy = false; $('asScan').disabled = false;
+  if (!r.ok) { $('asInfo').textContent = r.err; return; }
+  AS.list = r.list.map((x) => ({ ...x, risk: asRisk(x) })); renderAs();
+}
+function renderAs() {
+  if (!AS.list) return;
+  const f = segVal('asFilter');
+  const list = AS.list.filter((x) => f === 'all' || (f === 'risk' ? x.risk.lvl > 0 : HIDDEN_SRC.has(x.src))).sort((a, b) => b.risk.lvl - a.risk.lvl || a.src.localeCompare(b.src));
+  const nRisk = AS.list.filter((x) => x.risk.lvl === 2).length, nWarn = AS.list.filter((x) => x.risk.lvl === 1).length, nHid = AS.list.filter((x) => HIDDEN_SRC.has(x.src)).length;
+  $('asInfo').textContent = `Всего записей: ${AS.list.length}. Опасных: ${nRisk}, стоит проверить: ${nWarn}, скрытых от Диспетчера задач: ${nHid}.`;
+  $('asList').innerHTML = list.length ? list.map((x) => {
+    const i = AS.list.indexOf(x); const can = x.src === 'run' || x.src === 'folder' || (x.src === 'task');
+    const off = x.src === 'task' ? /^Disabled/.test(x.extra || '') : x.off === true;
+    const signer = x.exists ? (x.sig === 'Valid' ? `подпись: ${esc(x.signer)}` : 'без подписи') : '';
+    return `<div class="witem asitem ${off ? 'off' : ''}"><span class="st-dot ${x.risk.lvl === 2 ? 'danger' : x.risk.lvl === 1 ? 'bad' : 'ok'}"></span>
+      <div><div class="wt">${esc(x.name)} <span class="tag">${SRC_NAME[x.src] || x.src}</span>${HIDDEN_SRC.has(x.src) ? ' <span class="tag cfg">скрыто от Диспетчера задач</span>' : ''}${off ? ' <span class="tag">отключено</span>' : ''}</div>
+      <div class="wd">${esc(x.loc)}${signer ? ', ' + signer : ''}${x.mtime ? ', изменён ' + esc(x.mtime) : ''}</div>
+      <code class="ascmd">${esc(String(x.cmd).slice(0, 300))}</code>
+      ${x.risk.why.length ? `<div class="${x.risk.lvl === 2 ? 'verdict-bad' : 'verdict-mid'}" style="font-size:13px;margin-top:4px">${x.risk.why.map(esc).join('. ')}.</div>` : ''}</div>
+      <div class="row gap asbtns">${x.exists ? `<button class="btn ghost small" data-as="show" data-i="${i}">Показать файл</button><button class="btn ghost small" data-as="vt" data-i="${i}">VirusTotal</button>` : ''}${can ? `<button class="btn ${off ? '' : 'ghost'} small" data-as="${off ? 'on' : 'off'}" data-i="${i}">${off ? 'Включить' : 'Отключить'}</button>` : ''}</div></div>`;
+  }).join('') : `<div class="empty">${f === 'risk' ? 'Подозрительного не найдено. Посмотри вкладку «Всё», если хочешь увидеть весь список.' : 'Пусто.'}</div>`;
+}
+$('asScan').addEventListener('click', asScan);
+$('asList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-as]'); if (!b) return; const x = AS.list[+b.dataset.i]; const a = b.dataset.as;
+  if (a === 'show') { API.showInFolder(x.exe); return; }
+  if (a === 'vt') { b.disabled = true; const h = await API.asHash(x.exe); b.disabled = false; if (h.ok) API.openUrl('https://www.virustotal.com/gui/file/' + h.sha); else toast('Не удалось посчитать отпечаток файла', true); return; }
+  if (a === 'off' && !(await ask('Отключить автозапуск?', `<b>${esc(x.name)}</b> перестанет запускаться вместе с Windows. Вернуть можно кнопкой «Включить».${/^HKLM/.test(x.key) || x.src === 'task' ? ' Windows может спросить разрешение администратора.' : ''}`, 'Отключить'))) return;
+  b.disabled = true; const r = await API.asToggle({ src: x.src, key: x.key, name: x.name, enable: a === 'on' }); b.disabled = false;
+  if (!r.ok) { toast(r.err || 'Не получилось', true); return; }
+  if (x.src === 'task') x.extra = (a === 'on' ? 'Ready' : 'Disabled') + '|' + String(x.extra || '').split('|')[1]; else x.off = a !== 'on';
+  toast(a === 'on' ? 'Включено' : 'Отключено'); renderAs();
+});

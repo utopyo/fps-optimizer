@@ -8,7 +8,7 @@ let win;
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 1040, minHeight: 680,
-    backgroundColor: '#0e0f0c', title: 'FPS Optimizer', autoHideMenuBar: true,
+    backgroundColor: '#151922', title: 'FPS Optimizer', autoHideMenuBar: true, icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -416,3 +416,242 @@ ipcMain.handle('upd:install', async (e) => {
   } catch (err) { return { ok: false, err: String(err.message || err) }; }
 });
 ipcMain.handle('upd:page', () => shell.openExternal(latest && latest.page ? latest.page : `https://github.com/${PKG.updateRepo}/releases`));
+
+// =============== v1.3: замер FPS и детектор фризов ===============
+// Кадры считает PresentMon от Intel (MIT). Он скачивается с GitHub при первом замере и проверяется по цифровой подписи Intel.
+const PM_VER = '2.6.0';
+const PM_URL = `https://github.com/GameTechDev/PresentMon/releases/download/v${PM_VER}/PresentMon-${PM_VER}-x64.exe`;
+const benchDir = () => path.join(app.getPath('userData'), 'bench');
+const pmPath = () => path.join(app.getPath('userData'), 'bin', `PresentMon-${PM_VER}-x64.exe`);
+const psq = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+async function pmSignatureOk(p) {
+  const r = await ps(`$s = Get-AuthenticodeSignature -FilePath ${psq(p)}; [pscustomobject]@{ st = [string]$s.Status; sub = [string]$s.SignerCertificate.Subject } | ConvertTo-Json -Compress`);
+  try { const j = JSON.parse(r.out); return j.st === 'Valid' && /intel/i.test(j.sub); } catch { return false; }
+}
+ipcMain.handle('bench:prepare', async (e) => {
+  if (process.platform !== 'win32') return { ok: false, err: 'Замер работает только в Windows' };
+  const p = pmPath();
+  if (ofs.existsSync(p) && await pmSignatureOk(p)) return { ok: true };
+  try {
+    ofs.mkdirSync(path.dirname(p), { recursive: true });
+    const r = await net.fetch(PM_URL, { headers: { 'User-Agent': 'FPS-Optimizer' } });
+    if (!r.ok) return { ok: false, err: 'Не удалось скачать PresentMon: GitHub ответил ' + r.status };
+    const total = +r.headers.get('content-length') || 0; const reader = r.body.getReader(); const chunks = []; let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(Buffer.from(value)); got += value.length;
+      if (!e.sender.isDestroyed()) e.sender.send('bench:dl', total ? Math.round(got / total * 100) : 0); }
+    ofs.writeFileSync(p, Buffer.concat(chunks));
+    if (!(await pmSignatureOk(p))) { try { ofs.unlinkSync(p); } catch {} return { ok: false, err: 'У скачанного PresentMon нет действующей подписи Intel. Файл удалён.' }; }
+    return { ok: true };
+  } catch (err) { return { ok: false, err: 'Не удалось скачать PresentMon: ' + (err.message || err) }; }
+});
+
+// фоновая активность программ раз в секунду: процессор и диск
+const SAMPLER = `
+$cores = [Environment]::ProcessorCount
+while ($true) {
+  $t = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+  $p = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' -and ($_.PercentProcessorTime -gt 15 -or $_.IODataBytesPersec -gt 2000000) } | ForEach-Object { [pscustomobject]@{ n = ($_.Name -replace '#\\d+$',''); id = $_.IDProcess; c = [math]::Round($_.PercentProcessorTime / $cores, 1); io = [int64]$_.IODataBytesPersec } }
+  [Console]::Out.WriteLine((@{ t = $t; p = @($p) } | ConvertTo-Json -Compress -Depth 4)); [Console]::Out.Flush()
+  Start-Sleep -Milliseconds 700
+}`;
+let bench = null;
+function stopBench() { if (bench && bench.sampler) { try { bench.sampler.kill(); } catch {} } }
+ipcMain.handle('bench:start', async (e, { seconds = 90, delay = 0 } = {}) => {
+  if (process.platform !== 'win32') return { ok: false, err: 'Замер работает только в Windows' };
+  if (bench && bench.running) return { ok: false, err: 'Замер уже идёт' };
+  const sec = Math.max(15, Math.min(600, Math.round(seconds))); const del = Math.max(0, Math.min(60, Math.round(delay)));
+  ofs.mkdirSync(benchDir(), { recursive: true });
+  const csv = path.join(benchDir(), `rec-${Date.now()}.csv`);
+  const sender = e.sender;
+  const enc = Buffer.from('[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference="SilentlyContinue";' + SAMPLER, 'utf16le').toString('base64');
+  const sampler = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true });
+  bench = { running: true, csv, samples: [], sampler, sec, start: Date.now() + del * 1000 };
+  let buf = '';
+  sampler.stdout.on('data', (d) => { buf += d.toString(); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l.startsWith('{')) { try { bench && bench.samples.push(JSON.parse(l)); } catch {} } } });
+  const args = `--output_file "${csv}" --timed ${sec} --terminate_after_timed --no_console_stats --stop_existing_session --session_name FPSOptimizer --date_time --exclude dwm.exe` + (del ? ` --delay ${del}` : '');
+  // PresentMon читает события Windows и требует прав администратора: Windows один раз спросит разрешение
+  const run = ps(`try { $p = Start-Process -FilePath ${psq(pmPath())} -ArgumentList ${psq(args)} -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop; $p.WaitForExit(); 'EXIT ' + $p.ExitCode } catch { 'CANCEL ' + $_.Exception.Message }`, (sec + del + 120) * 1000);
+  const tick = setInterval(() => { if (!sender.isDestroyed() && bench) sender.send('bench:progress', { elapsed: Math.max(0, Math.round((Date.now() - bench.start) / 1000)), total: sec }); }, 1000);
+  run.then((r) => {
+    clearInterval(tick); const b = bench; stopBench(); bench = null;
+    if (/^CANCEL/.test(r.out)) { if (!sender.isDestroyed()) sender.send('bench:done', { ok: false, err: 'Замер отменён: без прав администратора PresentMon не видит кадры игры.' }); return; }
+    let res;
+    try { res = analyzeBench(ofs.readFileSync(b.csv, 'utf8'), b.samples, b.start); } catch (err) { res = { ok: false, err: 'PresentMon не записал кадры. Игра была открыта на переднем плане? ' + (err.message || '') }; }
+    try { ofs.unlinkSync(b.csv); } catch {}
+    if (!sender.isDestroyed()) sender.send('bench:done', res);
+  });
+  return { ok: true, seconds: sec };
+});
+ipcMain.handle('bench:cancel', () => { stopBench(); return true; });
+app.on('before-quit', stopBench);
+
+const NOT_GAME = new Set(['dwm.exe', 'fps optimizer.exe', 'electron.exe', 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'browser.exe', 'discord.exe', 'steamwebhelper.exe', 'explorer.exe', 'telegram.exe', 'msedgewebview2.exe', 'obs64.exe', 'searchhost.exe', 'shellexperiencehost.exe', 'startmenuexperiencehost.exe', 'textinputhost.exe', 'nvidia overlay.exe', 'gamebar.exe', 'claude.exe']);
+const NOT_CULPRIT = /^(idle|system idle process|presentmon.*|powershell|fps optimizer|dwm|audiodg|csrss)$/i;
+function parseCsvLine(l) { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; }
+function parseDT(s) { const m = String(s).match(/(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?/); if (!m) return NaN; const ms = m[7] ? +(m[7] + '000').slice(0, 3) : 0; return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], ms).getTime(); }
+function analyzeBench(csvText, samples, startMs) {
+  const lines = csvText.split(/\r?\n/).filter(Boolean); if (lines.length < 2) throw new Error('файл пустой');
+  const h = parseCsvLine(lines[0]); const ix = (n) => h.indexOf(n);
+  const iApp = ix('Application'), iPid = ix('ProcessID'), iMs = ix('MsBetweenPresents'), iDt = ix('CPUStartDateTime'), iT = ix('CPUStartTime');
+  if (iApp < 0 || iMs < 0) throw new Error('неизвестный формат');
+  const groups = new Map();
+  for (let k = 1; k < lines.length; k++) {
+    const c = parseCsvLine(lines[k]); const appName = c[iApp]; if (!appName || NOT_GAME.has(appName.toLowerCase())) continue;
+    const ms = parseFloat(c[iMs]); if (!(ms > 0) || ms > 5000) continue;
+    const key = appName + '|' + c[iPid]; let g = groups.get(key); if (!g) groups.set(key, (g = { app: appName, pid: +c[iPid], ms: [], t: [] }));
+    g.ms.push(ms); g.t.push(iDt >= 0 ? parseDT(c[iDt]) : iT >= 0 ? startMs + parseFloat(c[iT]) * 1000 : NaN);
+  }
+  const g = [...groups.values()].sort((a, b) => b.ms.length - a.ms.length)[0];
+  if (!g || g.ms.length < 100) throw new Error('кадров игры почти нет');
+  // если время не распознано, считаем его от начала замера
+  if (g.t.some((x) => !Number.isFinite(x))) { let acc = startMs; g.t = g.ms.map((m) => (acc += m)); }
+  const n = g.ms.length, sum = g.ms.reduce((a, b) => a + b, 0), dur = sum / 1000;
+  const sorted = [...g.ms].sort((a, b) => b - a);
+  const worst = (f) => { const k = Math.max(1, Math.round(n * f)); return 1000 / (sorted.slice(0, k).reduce((a, b) => a + b, 0) / k); };
+  const med = [...g.ms].sort((a, b) => a - b)[Math.floor(n / 2)];
+  const thr = Math.max(50, med * 3);
+  const events = [];
+  for (let k = 0; k < n; k++) {
+    if (g.ms[k] < thr) continue;
+    const last = events[events.length - 1];
+    if (last && g.t[k] - last.t < 1000) { last.ms = Math.max(last.ms, g.ms[k]); last.count++; continue; }
+    events.push({ t: g.t[k], ms: Math.round(g.ms[k]), count: 1, at: Math.round((g.t[k] - g.t[0]) / 1000) });
+  }
+  const gameBase = g.app.replace(/\.exe$/i, '').toLowerCase();
+  const blame = {};
+  for (const ev of events) {
+    const near = samples.filter((s) => Math.abs(s.t - ev.t) <= 1600);
+    const agg = {};
+    for (const s of near) for (const p of [].concat(s.p || [])) {
+      if (!p || !p.n || NOT_CULPRIT.test(p.n) || p.n.toLowerCase() === gameBase || p.id === g.pid) continue;
+      const a = (agg[p.n] ||= { n: p.n, c: 0, io: 0 }); a.c = Math.max(a.c, +p.c || 0); a.io = Math.max(a.io, +p.io || 0);
+    }
+    ev.who = Object.values(agg).filter((a) => a.c >= 8 || a.io >= 5e6).sort((a, b) => (b.io / 5e6 + b.c / 10) - (a.io / 5e6 + a.c / 10)).slice(0, 2)
+      .map((a) => ({ n: a.n, c: Math.round(a.c), mb: Math.round(a.io / 1048576) }));
+    for (const w of ev.who) blame[w.n] = (blame[w.n] || 0) + 1;
+  }
+  // график: не больше 700 точек, в каждой самый долгий кадр, чтобы фризы не пропадали
+  const step = Math.max(1, Math.ceil(n / 700)); const series = [];
+  for (let k = 0; k < n; k += step) series.push(Math.round(Math.max(...g.ms.slice(k, k + step)) * 10) / 10);
+  return { ok: true, app: g.app, frames: n, dur: Math.round(dur), avg: Math.round(n / dur), low1: Math.round(worst(0.01)), low01: Math.round(worst(0.001)), med: Math.round(med * 10) / 10, thr: Math.round(thr),
+    freezes: events.length, perMin: Math.round(events.length / (dur / 60) * 10) / 10, events: events.slice(0, 40).map(({ t, ...x }) => x),
+    blame: Object.entries(blame).sort((a, b) => b[1] - a[1]).slice(0, 5), series, samples: samples.length };
+}
+module.exports.analyzeBench = analyzeBench;
+
+// =============== v1.3: лучший сервер Valve ===============
+ipcMain.handle('net:sdr', async (e, appid) => {
+  if (!/^\d+$/.test(String(appid))) return { ok: false, err: 'Неверная игра' };
+  let cfg;
+  try { const r = await net.fetch(`https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=${appid}`, { headers: { 'User-Agent': 'FPS-Optimizer' } }); cfg = await r.json(); }
+  catch (err) { return { ok: false, err: 'Нет связи со Steam' }; }
+  const pops = Object.entries((cfg && cfg.pops) || {}).filter(([, p]) => p && Array.isArray(p.relays) && p.relays.length && p.relays[0].ipv4)
+    .map(([id, p]) => ({ id, desc: String(p.desc || id), ip: String(p.relays[0].ipv4) })).filter((p) => /^\d+\.\d+\.\d+\.\d+$/.test(p.ip));
+  if (!pops.length) return { ok: false, err: 'Steam не прислал список серверов' };
+  const out = []; let done = 0;
+  for (let i = 0; i < pops.length; i += 10) {
+    const part = await Promise.all(pops.slice(i, i + 10).map((p) => pingHost(p.ip, 4).then((r) => ({ ...p, ping: r.avg, loss: r.loss }))));
+    out.push(...part); done += part.length;
+    if (!e.sender.isDestroyed()) e.sender.send('net:sdrprogress', Math.round(done / pops.length * 100));
+  }
+  return { ok: true, list: out.sort((a, b) => (a.ping == null) - (b.ping == null) || a.ping - b.ping) };
+});
+
+// =============== v1.3: карточка ПК ===============
+const { nativeImage } = require('electron');
+ipcMain.handle('card:save', async (_e, dataUrl) => {
+  try {
+    const img = nativeImage.createFromDataURL(String(dataUrl)); if (img.isEmpty()) return { ok: false, err: 'Пустая картинка' };
+    clipboard.writeImage(img);
+    const dir = path.join(app.getPath('pictures'), 'FPS Optimizer'); fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, `Мой ПК ${new Date().toISOString().slice(0, 10)}.png`); fs.writeFileSync(f, img.toPNG());
+    return { ok: true, path: f };
+  } catch (err) { return { ok: false, err: String(err.message || err) }; }
+});
+
+// =============== v1.3: скрытая автозагрузка ===============
+const AUTORUN_SCRIPT = `
+$out = New-Object System.Collections.ArrayList
+function Add-E($src, $name, $cmd, $loc, $key, $extra) { [void]$out.Add([pscustomobject]@{ src = $src; name = [string]$name; cmd = [string]$cmd; loc = [string]$loc; key = [string]$key; extra = [string]$extra }) }
+$keys = @(
+  @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'run', 'Реестр: HKCU Run', 'HKCU|Run'),
+  @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'runonce', 'Реестр: HKCU RunOnce', ''),
+  @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'run', 'Реестр: HKLM Run', 'HKLM|Run'),
+  @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'runonce', 'Реестр: HKLM RunOnce', ''),
+  @('HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run', 'run', 'Реестр: HKLM Run (32-бит)', 'HKLM|Run32'),
+  @('HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce', 'runonce', 'Реестр: HKLM RunOnce (32-бит)', ''),
+  @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\Run', 'policy', 'Реестр: политика HKCU', ''),
+  @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\Run', 'policy', 'Реестр: политика HKLM', '')
+)
+foreach ($k in $keys) { if (Test-Path $k[0]) { $it = Get-Item $k[0]; foreach ($n in $it.GetValueNames()) { if ($n -ne '') { Add-E $k[1] $n $it.GetValue($n) $k[2] $k[3] '' } } } }
+$sh = New-Object -ComObject WScript.Shell
+foreach ($f in @(@([Environment]::GetFolderPath('Startup'), 'HKCU'), @([Environment]::GetFolderPath('CommonStartup'), 'HKLM'))) {
+  if ($f[0] -and (Test-Path $f[0])) { Get-ChildItem -LiteralPath $f[0] -File -Force | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+    $cmd = $_.FullName; if ($_.Extension -eq '.lnk') { $l = $sh.CreateShortcut($_.FullName); $cmd = ('"' + $l.TargetPath + '" ' + $l.Arguments).Trim() }
+    Add-E 'folder' $_.Name $cmd ('Папка автозагрузки: ' + $f[0]) ($f[1] + '|StartupFolder') $_.FullName } }
+}
+Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' } | ForEach-Object {
+  $t = $_; $a = @($t.Actions | Where-Object { $_.Execute }) | Select-Object -First 1
+  if ($a) { $tr = (@($t.Triggers) | ForEach-Object { $_.CimClass.CimClassName -replace 'MSFT_Task','' -replace 'Trigger','' }) -join ', '
+    Add-E 'task' $t.TaskName (('"' + $a.Execute + '" ' + $a.Arguments).Trim()) ('Планировщик: ' + $t.TaskPath + ' (' + $tr + ')') ($t.TaskPath + '|' + $t.TaskName) ([string]$t.State + '|' + [string]$t.Settings.Hidden) }
+}
+Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -and $_.PathName -and $_.PathName -notmatch '(?i)\\\\windows\\\\' } | ForEach-Object { Add-E 'service' $_.DisplayName $_.PathName ('Служба: ' + $_.Name) $_.Name ([string]$_.State) }
+$wl = Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
+if ($wl.Shell -and $wl.Shell.Trim() -ne 'explorer.exe') { Add-E 'winlogon' 'Shell' $wl.Shell 'Winlogon: оболочка Windows' '' 'Обычно здесь только explorer.exe' }
+if ($wl.Userinit -and ($wl.Userinit.Trim().TrimEnd(',') -notmatch '(?i)^c:\\\\windows\\\\system32\\\\userinit\\.exe$')) { Add-E 'winlogon' 'Userinit' $wl.Userinit 'Winlogon: вход в систему' '' 'Обычно здесь только userinit.exe' }
+Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options' | ForEach-Object { $d = (Get-ItemProperty $_.PSPath).Debugger; if ($d) { Add-E 'ifeo' $_.PSChildName $d 'Подмена запуска программы (IFEO)' '' 'При запуске этой программы вместо неё стартует другая' } }
+$ai = (Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows').AppInit_DLLs
+if ($ai) { Add-E 'appinit' 'AppInit_DLLs' $ai 'Библиотеки, которые грузятся в каждую программу' '' '' }
+foreach ($c in @('CommandLineEventConsumer', 'ActiveScriptEventConsumer')) { Get-CimInstance -Namespace root\\subscription -ClassName $c | ForEach-Object { Add-E 'wmi' $_.Name ([string]$_.CommandLineTemplate + [string]$_.ScriptText) 'WMI-подписка' '' '' } }
+# отключено ли в Диспетчере задач
+$appr = @{}
+foreach ($h in 'HKCU','HKLM') { foreach ($s in 'Run','Run32','StartupFolder') { $p = $h + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\' + $s
+  if (Test-Path $p) { $it = Get-Item $p; foreach ($n in $it.GetValueNames()) { $v = $it.GetValue($n); if ($v -is [byte[]] -and $v.Length -gt 0) { $appr[$h + '|' + $s + '|' + $n] = $v[0] } } } } }
+# файл, подпись, атрибуты
+$sig = @{}
+foreach ($e in $out) {
+  $c = [Environment]::ExpandEnvironmentVariables($e.cmd).Trim(); $exe = ''
+  if ($c -match '^"([^"]+)"') { $exe = $Matches[1] } elseif ($c -match '(?i)^(.+?\\.(exe|bat|cmd|vbs|js|ps1|dll|com|scr|lnk))(\\s|,|$)') { $exe = $Matches[1] } else { $exe = ($c -split ' ')[0] }
+  if ($exe -and -not [IO.Path]::IsPathRooted($exe)) { $w = Get-Command $exe -ErrorAction SilentlyContinue | Select-Object -First 1; if ($w) { $exe = $w.Source } }
+  $e | Add-Member exe $exe; $ex = $false; $st = ''; $who = ''; $hid = $false; $mt = ''
+  if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) { $ex = $true; $fi = Get-Item -LiteralPath $exe -Force; $hid = [bool]($fi.Attributes -band [IO.FileAttributes]::Hidden); $mt = $fi.LastWriteTime.ToString('yyyy-MM-dd')
+    if (-not $sig.ContainsKey($exe)) { $s = Get-AuthenticodeSignature -LiteralPath $exe; $cn = ''; if ($s.SignerCertificate) { $cn = ($s.SignerCertificate.Subject -split ',')[0] -replace '^CN=','' -replace '"','' }; $sig[$exe] = @([string]$s.Status, $cn) }
+    $st = $sig[$exe][0]; $who = $sig[$exe][1] }
+  $off = $null; if ($e.key -match '^(HKCU|HKLM)\\|(Run|Run32|StartupFolder)$') { $kk = $e.key + '|' + $e.name; if ($appr.ContainsKey($kk)) { $off = ($appr[$kk] % 2) -eq 1 } }
+  $e | Add-Member exists $ex; $e | Add-Member sig $st; $e | Add-Member signer $who; $e | Add-Member hiddenFile $hid; $e | Add-Member mtime $mt; $e | Add-Member off $off
+}
+@($out) | ConvertTo-Json -Compress -Depth 3
+`;
+ipcMain.handle('as:scan', async () => {
+  if (process.platform !== 'win32') return { ok: false, err: 'Только Windows' };
+  const r = await ps(AUTORUN_SCRIPT, 120000);
+  try { return { ok: true, list: [].concat(JSON.parse(r.out || '[]')).filter(Boolean) }; } catch (e) { return { ok: false, err: 'Не удалось прочитать автозагрузку' }; }
+});
+// запуск PowerShell с правами администратора (Windows спросит разрешение)
+async function psAdmin(script) {
+  const enc = Buffer.from('$ErrorActionPreference="Stop";' + script, 'utf16le').toString('base64');
+  const r = await ps(`try { $p = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${enc}' -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop; 'EXIT ' + $p.ExitCode } catch { 'CANCEL' }`, 120000);
+  return { ok: /^EXIT 0/.test(r.out), cancelled: r.out.startsWith('CANCEL') };
+}
+// отключение так же, как в Диспетчере задач: запись в StartupApproved, всё обратимо
+ipcMain.handle('as:toggle', async (_e, { src, key, name, enable }) => {
+  if (src === 'run' || src === 'folder') {
+    const m = String(key).match(/^(HKCU|HKLM)\|(Run|Run32|StartupFolder)$/); if (!m) return { ok: false, err: 'Эту запись так не отключить' };
+    const bytes = enable ? '2,0,0,0,0,0,0,0,0,0,0,0' : '3,0,0,0,0,0,0,0,0,0,0,0';
+    const sc = `$p = '${m[1]}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\${m[2]}'; New-Item $p -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty -Path $p -Name ${psq(name)} -Value ([byte[]](${bytes})) -Type Binary`;
+    if (m[1] === 'HKCU') { const r = await ps(sc + "; 'ok'"); return { ok: r.out.includes('ok') }; }
+    const r = await psAdmin(sc); return r.ok ? { ok: true } : { ok: false, err: r.cancelled ? 'Нужно разрешение администратора' : 'Не получилось' };
+  }
+  if (src === 'task') {
+    const i = String(key).lastIndexOf('|'); const tp = key.slice(0, i), tn = key.slice(i + 1);
+    const sc = `${enable ? 'Enable' : 'Disable'}-ScheduledTask -TaskPath ${psq(tp)} -TaskName ${psq(tn)} | Out-Null`;
+    const r = await ps(`try { ${sc} -ErrorAction Stop; 'ok' } catch { 'no' }`);
+    if (r.out.includes('ok')) return { ok: true };
+    const a = await psAdmin(sc); return a.ok ? { ok: true } : { ok: false, err: a.cancelled ? 'Нужно разрешение администратора' : 'Не получилось' };
+  }
+  return { ok: false, err: 'Это можно только посмотреть' };
+});
+ipcMain.handle('as:hash', async (_e, file) => {
+  const r = await ps(`(Get-FileHash -Algorithm SHA256 -LiteralPath ${psq(file)}).Hash`);
+  return /^[0-9A-F]{64}$/i.test(r.out) ? { ok: true, sha: r.out.toLowerCase() } : { ok: false };
+});

@@ -134,6 +134,7 @@ RX 7900 XTX|275|24|d
 RX 9060 XT|150|16|d
 RX 9070|230|16|d
 RX 9070 XT|255|16|d
+RX 9060 XT 8GB|145|8|d
 # AMD — ноутбуки
 RX 5500M|50|4|l
 RX 6500M|42|4|l
@@ -234,6 +235,28 @@ Core i5-14400F|115|10/16|d
 Core i5-14600K|142|14/20|d
 Core i7-14700K|155|20/28|d
 Core i9-14900K|165|24/32|d
+Core i5-12500|108|6/12|d
+Core i5-12600|112|6/12|d
+Core i7-12700|122|12/20|d
+Core i9-12900|128|16/24|d
+Core i5-13500|118|14/20|d
+Core i7-13700|140|16/24|d
+Core i3-14100F|94|4/8|d
+Core i5-14500|122|14/20|d
+Core i7-14700|145|20/28|d
+Core i9-14900|155|24/32|d
+# Intel — старые и Xeon
+Core i5-3470|35|4/4|d
+Core i7-3770|42|4/8|d
+Core i5-4460|40|4/4|d
+Core i5-4590|42|4/4|d
+Core i7-4770|48|4/8|d
+Core i7-4790K|55|4/8|d
+Xeon E5-2650 v2|38|8/16|d
+Xeon E5-2666 v3|50|10/20|d
+Xeon E5-2670 v3|52|12/24|d
+Xeon E5-2680 v4|58|14/28|d
+Xeon E5-2690 v4|60|14/28|d
 Core Ultra 5 225|118|10/10|d
 Core Ultra 5 245K|135|14/14|d
 Core Ultra 7 265K|150|20/20|d
@@ -312,6 +335,20 @@ Ryzen 7 5700X3D|128|8/16|d
 Ryzen 7 5800X3D|135|8/16|d
 Ryzen 9 5900X|110|12/24|d
 Ryzen 9 5950X|112|16/32|d
+Ryzen 3 4100|62|4/8|d
+Ryzen 5 3500X|70|6/6|d
+Ryzen 5 3600X|80|6/12|d
+Ryzen 5 2600X|65|6/12|d
+Ryzen 7 2700|66|8/16|d
+Ryzen 7 3800X|84|8/16|d
+Ryzen 9 3950X|87|16/32|d
+Ryzen 5 5500GT|92|6/12|d
+Ryzen 5 5600GT|95|6/12|d
+Ryzen 5 5600T|97|6/12|d
+Ryzen 5 5600XT|106|6/12|d
+Ryzen 7 5700|96|8/16|d
+Ryzen 7 5800XT|112|8/16|d
+Ryzen 9 5900XT|113|16/32|d
 Ryzen 5 7500F|130|6/12|d
 Ryzen 5 7600|132|6/12|d
 Ryzen 5 7600X|135|6/12|d
@@ -331,6 +368,10 @@ Ryzen 7 9800X3D|195|8/16|d
 Ryzen 9 9900X|158|12/24|d
 Ryzen 9 9950X|162|16/32|d
 Ryzen 9 9950X3D|195|16/32|d
+Ryzen 5 7600X3D|172|6/12|d
+Ryzen 7 8700F|118|8/16|d
+Ryzen 5 9600|144|6/12|d
+Ryzen 9 9900X3D|185|12/24|d
 # AMD Ryzen — ноутбуки
 Ryzen 3 3200U|22|2/4|l
 Ryzen 5 3500U|35|4/8|l
@@ -424,7 +465,7 @@ function matchGpu(winName) {
 }
 function normCpu(s) {
   return ' ' + String(s).toLowerCase().replace(/\((r|tm)\)/g, ' ')
-    .replace(/\d+(th|nd|rd|st) gen/g, ' ').replace(/(\d+)-core processor|processor|with radeon.*$|cpu @.*$/g, ' ')
+    .replace(/\d+(th|nd|rd|st) gen/g, ' ').replace(/(\d+)-core processor|processor|with radeon.*$|cpu @.*$|@.*$/g, ' ').replace(/\bcpu\b/g, ' ')
     .replace(/(\d{4,5})kf\b/g, '$1k').replace(/(\d{4,5})f\b/g, '$1')
     .replace(/\s+/g, ' ').trim() + ' ';
 }

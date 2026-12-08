@@ -16,20 +16,24 @@
     <symbol id="i-boost" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
     <symbol id="i-net" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9"/></symbol>
     <symbol id="i-win" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3"/></symbol>
+    <symbol id="i-bench" viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.2"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.3 7.5 9.5 4.4-1.2 7.5-4.9 7.5-9.5V6z"/><path d="M12 8.5v4.5M12 16h.01"/></symbol>
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.1-2.4 3.7M12 17h.01"/></symbol>
   </defs>
 </svg>
 
 <div class="app">
   <aside class="rail">
-    <div class="brand">FPS Optimizer <small id="verLbl" class="ver"></small></div>
+    <div class="brand"><img src="icon.png" alt="" class="logo">FPS Optimizer <small id="verLbl" class="ver"></small></div>
     <nav class="nav">
       <button data-nav="home" class="on"><svg><use href="#i-home"/></svg>Главная</button>
       <button data-nav="games"><svg><use href="#i-games"/></svg>Игры</button>
       <button data-nav="pc"><svg><use href="#i-pc"/></svg>Мой ПК</button>
+      <button data-nav="bench"><svg><use href="#i-bench"/></svg>Замер FPS</button>
       <button data-nav="mon"><svg><use href="#i-mon"/></svg>Монитор</button>
       <button data-nav="boost"><svg><use href="#i-boost"/></svg>Ускорение</button>
       <button data-nav="net"><svg><use href="#i-net"/></svg>Сеть</button>
+      <button data-nav="auto"><svg><use href="#i-auto"/></svg>Автозагрузка</button>
       <button data-nav="win"><svg><use href="#i-win"/></svg>Windows</button>
       <button data-nav="help"><svg><use href="#i-help"/></svg>Помощь</button>
     </nav>
@@ -79,6 +83,7 @@
           <div class="hero-sub" id="hSub"></div>
           <div class="bars" id="hBars"></div>
           <div class="hint" id="hNeck"></div>
+          <button class="btn ghost small" id="cardBtn" style="margin-top:14px">Карточка ПК для Discord</button>
         </div>
         <div class="hero-r">
           <h2>Перед игрой</h2>
@@ -251,9 +256,9 @@
         <div id="cleanList" class="plist"></div>
       </div>
       <div class="card" style="margin-top:14px">
-        <div class="row between"><div><b>Автозагрузка</b><div class="hint">Программы, которые запускаются вместе с Windows. Выключить их можно в Диспетчере задач на вкладке «Автозагрузка».</div></div>
-          <button class="btn ghost small" id="startupBtn">Показать</button></div>
-        <div id="startupList" class="plist"></div>
+        <div class="row between"><div><b>Автозагрузка</b><div class="hint">Всё, что запускается вместе с Windows, включая скрытое от Диспетчера задач.</div></div>
+          <button class="btn ghost small" data-nav="auto">Открыть</button></div>
+        <div id="startupList" class="plist" hidden></div><button id="startupBtn" hidden></button>
       </div>
     </section>
 
@@ -268,12 +273,57 @@
       </div>
       <div id="pingRes" class="wlist"></div>
       <div id="pingVerdict"></div>
+
+      <h2 style="margin-top:28px">Лучший сервер для игры</h2>
+      <p class="hint">Пинг до каждого дата-центра Valve. Список серверов берётся у Steam прямо сейчас.</p>
+      <div class="row gap" style="margin:12px 0">
+        <div class="seg" id="sdrGame"><button data-v="730" class="on">CS2</button><button data-v="570">Dota 2</button><button data-v="1422450">Deadlock</button><button data-v="440">TF2</button></div>
+        <button class="btn" id="sdrBtn">Проверить серверы</button>
+        <span class="hint" id="sdrInfo"></span>
+      </div>
+      <div id="sdrRes"></div>
       <ul class="tips" style="margin-top:14px">
         <li>Подключайся <b>кабелем</b>, а не по Wi-Fi. Wi-Fi даёт скачки пинга (джиттер) и потери пакетов.</li>
         <li>Закрой торренты, загрузки в Steam и Epic, обновления Windows и видео на других устройствах.</li>
         <li>В игре выбирай ближайший регион сервера.</li>
         <li class="warn">Джиттер больше 10 мс или потери больше 1% — главные причины «телепортов» и непопаданий.</li>
       </ul>
+    </section>
+
+    <!-- ЗАМЕР FPS -->
+    <section id="v-bench" class="view">
+      <h1>Замер FPS и фризов</h1>
+      <p class="hint">Программа записывает каждый кадр игры и ищет фризы. В момент каждого фриза она смотрит, какая программа в фоне грузила диск или процессор.</p>
+      <div class="card benchctl">
+        <div class="row gap">
+          <span class="mlabel">Длительность</span>
+          <div class="seg" id="benchLen"><button data-v="60">1 мин</button><button data-v="120" class="on">2 мин</button><button data-v="300">5 мин</button></div>
+          <span class="mlabel">Старт через</span>
+          <div class="seg" id="benchDelay"><button data-v="10" class="on">10 с</button><button data-v="30">30 с</button></div>
+          <input id="benchLabel" class="search" placeholder="Подпись, например «до настройки»">
+          <button class="btn" id="benchGo">Начать замер</button>
+        </div>
+        <div class="hint" id="benchState" style="margin-top:10px">Нажми «Начать замер» и сразу переключись в игру. Windows один раз спросит разрешение: PresentMon от Intel читает кадры через системные события.</div>
+        <div class="bar" id="benchBar" style="margin-top:10px;display:none"><i></i></div>
+      </div>
+      <div id="benchResult"></div>
+      <div class="sect-h" style="margin-top:24px"><h2>Мои замеры</h2><button class="link" id="benchCompare">Сравнить отмеченные</button></div>
+      <p class="hint">Отметь два замера одной игры, например «до» и «после» настройки, и нажми «Сравнить отмеченные».</p>
+      <div id="benchCmp"></div>
+      <div id="benchHist" class="wlist"></div>
+    </section>
+
+    <!-- АВТОЗАГРУЗКА -->
+    <section id="v-auto" class="view">
+      <h1>Автозагрузка</h1>
+      <p class="hint">Всё, что запускается вместе с Windows: реестр, папки автозагрузки, планировщик, службы и места, которые использует вредоносное ПО. Диспетчер задач показывает только часть из этого.</p>
+      <div class="row gap" style="margin:14px 0">
+        <button class="btn" id="asScan">Проверить</button>
+        <div class="seg" id="asFilter"><button data-v="risk" class="on">Подозрительное</button><button data-v="hidden">Скрытое</button><button data-v="all">Всё</button></div>
+        <span class="hint" id="asInfo"></span>
+      </div>
+      <div id="asList" class="wlist"></div>
+      <div class="card hint" style="margin-top:16px">«Подозрительное» — не приговор, а повод проверить. Кнопка «VirusTotal» открывает отчёт по отпечатку файла (SHA-256), сам файл никуда не отправляется. Отключение работает так же, как в Диспетчере задач, и возвращается кнопкой «Включить».</div>
     </section>
 
     <!-- WINDOWS -->
@@ -301,6 +351,7 @@
         <li><b>Сеть</b> — проверь пинг, джиттер и потери, если в игре «телепорты».</li>
       </ol>
       <div class="card" style="margin-top:16px"><div class="row between"><div><b>Обновления</b><div class="hint" id="updInfo">Версия …</div></div><div class="row gap"><button class="btn small" id="updCheckBtn">Проверить обновления</button><button class="btn ghost small" id="updPageBtn">Страница на GitHub</button></div></div></div>
+      <div class="card hint" style="margin-top:14px">FPS Optimizer — бесплатная программа с открытым кодом под лицензией MIT. Шрифты Onest и Unbounded — SIL Open Font License. Замер FPS использует PresentMon от Intel (MIT), он скачивается с GitHub при первом замере.</div>
       <div class="card hint" style="margin-top:14px">FPS в программе — оценка по классу железа, а не замер. Конфиги меняют только графику и сеть, это не читы. Разработчики иногда меняют консольные команды в патчах: если команды больше нет, игра её просто пропустит.</div>
     </section>
   </main>
