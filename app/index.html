@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'">
+<title>FPS Optimizer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z"/></symbol>
+    <symbol id="i-games" viewBox="0 0 24 24"><path d="M7 8h10a4 4 0 0 1 4 4l-.6 4.2a2.4 2.4 0 0 1-4.3 1.1L14.5 15h-5l-1.6 2.3a2.4 2.4 0 0 1-4.3-1.1L3 12a4 4 0 0 1 4-4Z"/><path d="M7.5 10.5v3M6 12h3M15.5 11.5h.01M17.5 13h.01"/></symbol>
+    <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-mon" viewBox="0 0 24 24"><path d="M3 17h3l3-8 4 11 3-7 2 4h3"/></symbol>
+    <symbol id="i-boost" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-net" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9"/></symbol>
+    <symbol id="i-win" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.1-2.4 3.7M12 17h.01"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <aside class="rail">
+    <div class="brand">FPS Optimizer <small id="verLbl" class="ver"></small></div>
+    <nav class="nav">
+      <button data-nav="home" class="on"><svg><use href="#i-home"/></svg>Главная</button>
+      <button data-nav="games"><svg><use href="#i-games"/></svg>Игры</button>
+      <button data-nav="pc"><svg><use href="#i-pc"/></svg>Мой ПК</button>
+      <button data-nav="mon"><svg><use href="#i-mon"/></svg>Монитор</button>
+      <button data-nav="boost"><svg><use href="#i-boost"/></svg>Ускорение</button>
+      <button data-nav="net"><svg><use href="#i-net"/></svg>Сеть</button>
+      <button data-nav="win"><svg><use href="#i-win"/></svg>Windows</button>
+      <button data-nav="help"><svg><use href="#i-help"/></svg>Помощь</button>
+    </nav>
+
+    <div class="pccard">
+      <div id="pcSummary" class="pcsum"></div>
+      <button class="btn small wide" id="detectBtn">Определить железо</button>
+      <div id="detectStatus" class="hint"></div>
+      <div class="row gap tight">
+        <button class="link" data-nav="pc">Исправить вручную</button>
+        <button class="link" id="reportBtn">Копировать отчёт</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="updBar" class="updbar" style="display:none"></div>
+
+    <!-- режим: цель и проблемы (виден на страницах игр) -->
+    <div id="modeBar" class="modebar">
+      <div class="modegoal">
+        <span class="mlabel">Цель</span>
+        <div class="seg" data-key="goal">
+          <button data-v="fps">Макс FPS</button>
+          <button data-v="balance">Баланс</button>
+          <button data-v="pretty">Красиво</button>
+        </div>
+        <span class="hint" id="goalHint"></span>
+      </div>
+      <div class="modeprob">
+        <span class="mlabel">Что мешает</span>
+        <label class="pill-chk"><input type="checkbox" data-o="stutter"><span>Фризы</span></label>
+        <label class="pill-chk"><input type="checkbox" data-o="fights"><span>Просадки в замесах</span></label>
+        <label class="pill-chk"><input type="checkbox" data-o="net"><span>Лагает сеть</span></label>
+        <label class="pill-chk"><input type="checkbox" data-o="input"><span>Задержка мышки</span></label>
+        <label class="pill-chk"><input type="checkbox" data-o="outlines"><span>Оставить обводки</span></label>
+        <label class="pill-chk"><input type="checkbox" data-o="showfps"><span>Счётчик FPS</span></label>
+      </div>
+    </div>
+
+    <!-- ГЛАВНАЯ -->
+    <section id="v-home" class="view on">
+      <div class="hero">
+        <div class="hero-l">
+          <div class="hint">Твой компьютер</div>
+          <div class="hero-level" id="hLevel">—</div>
+          <div class="hero-sub" id="hSub"></div>
+          <div class="bars" id="hBars"></div>
+          <div class="hint" id="hNeck"></div>
+        </div>
+        <div class="hero-r">
+          <h2>Перед игрой</h2>
+          <p class="hint">Одна кнопка: схема питания «Высокая производительность», игровой режим Windows и очистка временных файлов. Всё можно вернуть.</p>
+          <div class="row gap">
+            <button class="btn big" id="prepBtn">Подготовить ПК к игре</button>
+            <button class="btn ghost" id="prepUndo" style="display:none">Вернуть как было</button>
+          </div>
+          <ul class="checks" id="prepLog"></ul>
+        </div>
+      </div>
+
+      <div class="sect-h"><h2>Мои игры</h2><button class="link" data-nav="games">Все игры</button></div>
+      <div id="homeGames" class="mygames"></div>
+
+      <div class="sect-h"><h2>Состояние Windows</h2><button class="link" data-nav="win">Открыть</button></div>
+      <div id="homeWin" class="wsum"></div>
+    </section>
+
+    <!-- ИГРЫ -->
+    <section id="v-games" class="view">
+      <div class="toolbar">
+        <h1>Игры</h1>
+        <input id="gameSearch" class="search" placeholder="Найти игру">
+        <button class="btn ghost small" id="rescanBtn">Найти игры заново</button>
+      </div>
+      <div id="catChips" class="chips"></div>
+      <div id="scanInfo" class="hint" style="margin:6px 0 14px"></div>
+      <div id="gameGrid" class="ggrid"></div>
+    </section>
+
+    <!-- ДЕТАЛИ ИГРЫ -->
+    <section id="v-game" class="view">
+      <button class="link back" data-nav="games">← Все игры</button>
+      <div class="ghero">
+        <div class="ghero-top">
+          <div>
+            <h1 id="gTitle"></h1>
+            <div class="hint" id="gFolder"></div>
+            <div class="row gap" id="gFolderBtns" style="margin-top:10px"></div>
+          </div>
+          <div class="gnum">
+            <div class="gfps" id="gFps"></div>
+            <div class="hint">кадров в секунду (оценка), пресет «<b id="gPreset"></b>»</div>
+          </div>
+        </div>
+        <div class="tacho big" id="gTacho"></div>
+      </div>
+      <div id="gWarn"></div>
+      <div class="tabs" id="gTabs">
+        <button data-t="set" class="on">Настройки в игре</button>
+        <button data-t="cfg">Конфиг-файл</button>
+        <button data-t="launch">Параметры запуска</button>
+        <button data-t="tips">Советы</button>
+      </div>
+      <div class="tpane on" id="t-set">
+        <div class="hint" id="gMenu"></div>
+        <div id="gTop" class="topbox"></div>
+        <div class="legend"><span class="imp i3">Сильно</span><span class="imp i2">Заметно</span><span class="imp i1">Немного</span><span class="imp i0">Не влияет</span><span>— насколько пункт влияет на FPS</span></div>
+        <div id="gRows" class="srows"></div>
+      </div>
+      <div class="tpane" id="t-cfg">
+        <div id="cfgNone" class="empty"></div>
+        <div id="cfgBox">
+          <div class="row between">
+            <div><div class="hint">Файл</div><div class="path" id="cfgPath"></div><div class="hint" id="cfgState"></div></div>
+            <div class="row gap">
+              <button class="btn" id="cfgInstall">Установить в игру</button>
+              <button class="btn ghost" id="cfgCopy">Скопировать</button>
+              <button class="btn ghost" id="cfgRestore">Откатить</button>
+            </div>
+          </div>
+          <pre id="cfgOut"></pre>
+        </div>
+      </div>
+      <div class="tpane" id="t-launch">
+        <div id="launchNone" class="empty"></div>
+        <div id="launchBox">
+          <div class="hint" id="launchWhere"></div>
+          <div class="row gap" style="margin:10px 0">
+            <code id="launchOut" class="launch"></code>
+            <button class="btn" id="launchCopy">Скопировать</button>
+            <button class="btn ghost" id="launchSteam">Открыть игру в Steam</button>
+          </div>
+          <div id="launchList" class="llist"></div>
+        </div>
+      </div>
+      <div class="tpane" id="t-tips"><ul class="tips" id="gTips"></ul></div>
+    </section>
+
+    <!-- МОЙ ПК -->
+    <section id="v-pc" class="view">
+      <h1>Мой компьютер</h1>
+      <p class="hint">Нажми «Определить железо» слева или выбери вручную. Начни вводить модель, и появится список.</p>
+      <div class="pcgrid">
+        <div class="card">
+          <label class="lbl" for="gpuIn">Видеокарта</label>
+          <input id="gpuIn" list="gpuList" class="inp" placeholder="например RTX 3060, RX 6600, Iris Xe">
+          <datalist id="gpuList"></datalist>
+          <div id="gpuInfo" class="hwinfo"></div>
+          <label class="lbl" for="vramIn">Видеопамять</label>
+          <select id="vramIn" class="inp"></select>
+        </div>
+        <div class="card">
+          <label class="lbl" for="cpuIn">Процессор</label>
+          <input id="cpuIn" list="cpuList" class="inp" placeholder="например Ryzen 5 5600, i5-12400F">
+          <datalist id="cpuList"></datalist>
+          <div id="cpuInfo" class="hwinfo"></div>
+          <label class="lbl" for="ramIn">Оперативная память</label>
+          <select id="ramIn" class="inp"></select>
+        </div>
+        <div class="card">
+          <span class="lbl">Частота монитора, Гц</span>
+          <div class="seg" data-key="hz"><button data-v="60">60</button><button data-v="75">75</button><button data-v="100">100</button><button data-v="144">144</button><button data-v="165">165</button><button data-v="180">180</button><button data-v="240">240</button><button data-v="360">360</button></div>
+          <span class="lbl">Разрешение</span>
+          <div class="seg" data-key="res"><button data-v="768">1366×768</button><button data-v="1080">1920×1080</button><button data-v="1440">2560×1440</button><button data-v="2160">4K</button></div>
+        </div>
+        <div class="card">
+          <span class="lbl">Тип компьютера</span>
+          <div class="seg" data-key="laptop"><button data-v="0">Настольный ПК</button><button data-v="1">Ноутбук</button></div>
+          <span class="lbl">Диск с играми</span>
+          <div class="seg" data-key="disk"><button data-v="nvme">NVMe SSD</button><button data-v="ssd">SATA SSD</button><button data-v="hdd">HDD</button></div>
+          <div class="hint" id="drivesInfo" style="margin-top:8px"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row between"><b>Общая оценка</b><span id="pcLevel" class="pill"></span></div>
+        <div class="bars">
+          <div><span>Видеокарта</span><div class="bar"><i id="gpuBar"></i></div></div>
+          <div><span>Процессор</span><div class="bar"><i id="cpuBar"></i></div></div>
+          <div><span>Память</span><div class="bar"><i id="ramBar"></i></div></div>
+        </div>
+        <div id="bottleneck" class="hint"></div>
+      </div>
+    </section>
+
+    <!-- МОНИТОР -->
+    <section id="v-mon" class="view">
+      <h1>Монитор нагрузки</h1>
+      <p class="hint">Нажми «Старт», зайди в игру и поиграй 1–2 минуты в обычном бою, потом вернись сюда. Программа скажет, что тормозит: видеокарта, процессор или память.</p>
+      <div class="row gap" style="margin:14px 0">
+        <button class="btn" id="monStart">Старт</button>
+        <button class="btn ghost" id="monStop" disabled>Стоп</button>
+        <button class="btn ghost" id="monReset">Сбросить</button>
+        <span class="hint" id="monInfo"></span>
+      </div>
+      <div class="gauges">
+        <div class="gauge"><span>Видеокарта</span><b id="mGpu">—</b><div class="bar"><i id="bGpu"></i></div></div>
+        <div class="gauge"><span>Процессор, всего</span><b id="mCpu">—</b><div class="bar"><i id="bCpu"></i></div></div>
+        <div class="gauge"><span>Самое загруженное ядро</span><b id="mCore">—</b><div class="bar"><i id="bCore"></i></div></div>
+        <div class="gauge"><span>Оперативная память</span><b id="mRam">—</b><div class="bar"><i id="bRam"></i></div></div>
+        <div class="gauge"><span>Видеопамять</span><b id="mVram">—</b><div class="bar"><i id="bVram"></i></div></div>
+      </div>
+      <canvas id="monChart" height="170"></canvas>
+      <div class="legend"><span class="dot" style="--c:var(--ice)">видеокарта</span><span class="dot" style="--c:var(--amber)">ядро процессора</span><span class="dot" style="--c:var(--fog)">процессор всего</span></div>
+      <div class="card" id="monVerdict" style="margin-top:12px"><b>Вердикт</b><div class="hint">Пока нет данных.</div></div>
+    </section>
+
+    <!-- УСКОРЕНИЕ -->
+    <section id="v-boost" class="view">
+      <h1>Ускорение перед игрой</h1>
+      <div class="card">
+        <div class="row between"><div><b>Фоновые программы</b><div class="hint">Программы, которые занимают больше 40 МБ памяти. Отметь, что закрыть: несохранённая работа в них пропадёт. Системные процессы закрыть нельзя.</div></div>
+          <div class="row gap"><button class="btn ghost small" id="procRefresh">Обновить</button><button class="btn small" id="procKill">Закрыть отмеченные</button></div></div>
+        <div id="procList" class="plist"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row between"><div><b>Очистка</b><div class="hint">Временные файлы и кэши. Файлы младше суток и занятые файлы пропускаются.</div></div>
+          <div class="row gap"><button class="btn ghost small" id="cleanScan">Посчитать размер</button><button class="btn small" id="cleanRun">Очистить отмеченное</button></div></div>
+        <div id="cleanList" class="plist"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row between"><div><b>Автозагрузка</b><div class="hint">Программы, которые запускаются вместе с Windows. Выключить их можно в Диспетчере задач на вкладке «Автозагрузка».</div></div>
+          <button class="btn ghost small" id="startupBtn">Показать</button></div>
+        <div id="startupList" class="plist"></div>
+      </div>
+    </section>
+
+    <!-- СЕТЬ -->
+    <section id="v-net" class="view">
+      <h1>Проверка сети</h1>
+      <p class="hint">20 пингов до крупных серверов. Если пинг высокий или есть потери, лаги идут от интернета, а не от компьютера.</p>
+      <div class="row gap" style="margin:14px 0">
+        <button class="btn" id="pingBtn">Проверить пинг</button>
+        <button class="btn ghost" id="dnsBtn">Сбросить DNS-кэш</button>
+        <input id="pingCustom" class="search" placeholder="Свой адрес, необязательно">
+      </div>
+      <div id="pingRes" class="wlist"></div>
+      <div id="pingVerdict"></div>
+      <ul class="tips" style="margin-top:14px">
+        <li>Подключайся <b>кабелем</b>, а не по Wi-Fi. Wi-Fi даёт скачки пинга (джиттер) и потери пакетов.</li>
+        <li>Закрой торренты, загрузки в Steam и Epic, обновления Windows и видео на других устройствах.</li>
+        <li>В игре выбирай ближайший регион сервера.</li>
+        <li class="warn">Джиттер больше 10 мс или потери больше 1% — главные причины «телепортов» и непопаданий.</li>
+      </ul>
+    </section>
+
+    <!-- WINDOWS -->
+    <section id="v-win" class="view">
+      <h1>Настройка Windows</h1>
+      <p class="hint">Работает для всех игр сразу. Зелёная отметка значит, что пункт уже в порядке.</p>
+      <div id="winList" class="wlist"></div>
+      <h2 style="margin-top:26px">Твики</h2>
+      <p class="hint">Каждый можно вернуть обратно.</p>
+      <div id="tweakList" class="wlist"></div>
+    </section>
+
+    <!-- ПОМОЩЬ -->
+    <section id="v-help" class="view">
+      <h1>Как пользоваться</h1>
+      <ol class="steps">
+        <li><b>Определи железо.</b> Слева нажми «Определить железо». Программа спросит Windows, какая у тебя видеокарта, процессор, память и монитор. Если что-то определилось неправильно, исправь на странице «Мой ПК».</li>
+        <li><b>Выбери цель</b> над списком игр. «Макс FPS» — для шутеров, «Красиво» — для сюжетных игр. Отметь, что мешает: от этого меняются конфиги и советы.</li>
+        <li><b>Открой игру</b> на странице «Игры». Метка «Установлена» значит, что игра найдена на компьютере.</li>
+        <li><b>Настройки в игре</b> — какой пункт меню игры что поставить и почему. Сверху самые важные.</li>
+        <li><b>Конфиг-файл</b> есть не у всех игр. Кнопка «Установить в игру» сама положит файл в папку игры, старый сохранится, а «Откатить» вернёт всё как было.</li>
+        <li><b>Параметры запуска</b> скопируй и вставь в Steam: правой кнопкой по игре → Свойства → Параметры запуска.</li>
+        <li><b>Перед игрой</b> на главной нажми «Подготовить ПК к игре». После игры можно вернуть всё как было.</li>
+        <li><b>Монитор</b> — запусти, поиграй пару минут, и программа скажет, что тормозит.</li>
+        <li><b>Сеть</b> — проверь пинг, джиттер и потери, если в игре «телепорты».</li>
+      </ol>
+      <div class="card" style="margin-top:16px"><div class="row between"><div><b>Обновления</b><div class="hint" id="updInfo">Версия …</div></div><div class="row gap"><button class="btn small" id="updCheckBtn">Проверить обновления</button><button class="btn ghost small" id="updPageBtn">Страница на GitHub</button></div></div></div>
+      <div class="card hint" style="margin-top:14px">FPS в программе — оценка по классу железа, а не замер. Конфиги меняют только графику и сеть, это не читы. Разработчики иногда меняют консольные команды в патчах: если команды больше нет, игра её просто пропустит.</div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle"></h2>
+    <div id="modalBody" class="hint"></div>
+    <div class="row gap end" style="margin-top:18px">
+      <button class="btn ghost" id="modalNo">Отмена</button>
+      <button class="btn" id="modalYes">Да</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="hardware.js"></script>
+<script src="games.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

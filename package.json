@@ -1,0 +1,7 @@
+{
+  "name": "fps-optimizer",
+  "productName": "FPS Optimizer",
+  "version": "1.2.0",
+  "main": "boot.js",
+  "description": "FPS Optimizer"
+}
