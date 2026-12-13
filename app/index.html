@@ -246,8 +246,20 @@
 
     <!-- УСКОРЕНИЕ -->
     <section id="v-boost" class="view">
-      <h1>Ускорение перед игрой</h1>
-      <div class="card">
+      <h1>Ускорение</h1>
+      <div class="card boostcard">
+        <div class="row between"><div><b>Игровой режим FPS Optimizer</b> <span class="tag" id="bsTag">выключен</span>
+          <div class="hint">Сам замечает, что ты запустил игру, и пока она открыта: даёт игре высокий приоритет, понижает приоритет браузеров, Discord и лаунчеров (они не закрываются), включает схему питания «Высокая производительность». Когда игра закрылась, всё возвращается как было. Программа при этом сидит в трее.</div></div>
+          <button class="btn big" id="bsBtn">Включить</button></div>
+        <div class="row gap" id="bsOpts" style="margin-top:10px">
+          <label class="pill-chk"><input type="checkbox" data-b="prio" checked><span>Высокий приоритет игре</span></label>
+          <label class="pill-chk"><input type="checkbox" data-b="bg" checked><span>Фон — ниже обычного</span></label>
+          <label class="pill-chk"><input type="checkbox" data-b="power" checked><span>Высокая производительность питания</span></label>
+          <label class="pill-chk"><input type="checkbox" data-b="gpu" checked><span>Мощная видеокарта для игры (ноутбуки)</span></label>
+        </div>
+        <div class="hint" id="bsInfo" style="margin-top:10px"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
         <div class="row between"><div><b>Фоновые программы</b><div class="hint">Программы, которые занимают больше 40 МБ памяти. Отметь, что закрыть: несохранённая работа в них пропадёт. Системные процессы закрыть нельзя.</div></div>
           <div class="row gap"><button class="btn ghost small" id="procRefresh">Обновить</button><button class="btn small" id="procKill">Закрыть отмеченные</button></div></div>
         <div id="procList" class="plist"></div>
@@ -315,12 +327,15 @@
             <label class="pill-chk"><input type="checkbox" data-s="ram" checked><span>ОЗУ</span></label>
             <label class="pill-chk"><input type="checkbox" data-s="vram" checked><span>Видеопамять</span></label>
             <label class="pill-chk"><input type="checkbox" data-s="temp" checked><span>Температура (NVIDIA)</span></label>
+            <label class="pill-chk"><input type="checkbox" data-s="why" checked><span>Что ограничивает FPS</span></label>
           </div>
         </div>
         <div class="card">
           <b>Чтобы оверлей был виден</b>
           <ul class="checks">
-            <li>В игре поставь режим экрана «Окно без рамки» или «Полноэкранный в окне». В эксклюзивном полноэкранном режиме Windows рисует игру поверх всех окон и оверлея не видно.</li>
+            <li>Оверлей сам встаёт на монитор, где открыта игра, и раз в пару секунд заново поднимается поверх всех окон, так что игры на весь экран его не перекрывают.</li>
+            <li>Если игра всё же в <b>эксклюзивном</b> полноэкранном режиме (старые игры на DirectX 9 и некоторые на DirectX 11), Windows не даёт рисовать поверх. Программа это заметит и подскажет: поставь в игре «Окно без рамки» или «Полноэкранный в окне», это не снижает FPS на Windows 10/11.</li>
+            <li>FPS считается для игры, которая сейчас на экране. Если переключиться на Discord, оверлей продолжит показывать игру.</li>
             <li>Пока оверлей включён, крестик сворачивает программу в трей, а не закрывает её. Выйти можно из меню значка в трее.</li>
           </ul>
           <b style="display:block;margin-top:14px">FPS без вопросов Windows</b>
@@ -370,6 +385,8 @@
     <section id="v-win" class="view">
       <h1>Настройка Windows</h1>
       <p class="hint">Работает для всех игр сразу. Зелёная отметка значит, что пункт уже в порядке.</p>
+      <div class="card row between" style="margin:12px 0 14px"><div><b>Настроить всё для игр</b><div class="hint">Схема питания, игровой режим Windows, фоновая запись Xbox, оптимизация оконных игр, мощная видеокарта для найденных игр. Без прав администратора, всё обратимо.</div></div>
+        <button class="btn big" id="winAll">Применить</button></div>
       <div id="winList" class="wlist"></div>
       <h2 style="margin-top:26px">Твики</h2>
       <p class="hint">Каждый можно вернуть обратно.</p>

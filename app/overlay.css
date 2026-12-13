@@ -16,6 +16,7 @@ html,body{margin:0;background:transparent;overflow:hidden;user-select:none}
 .grid span{color:#8e97a9}
 .grid b{font-weight:500;white-space:nowrap}
 .hot{color:#ff5534}.warm{color:#ffb648}
+.why{margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.08);font-size:11px;color:#ffb648;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 [hidden]{display:none!important}
 .ov.bottom{top:auto;bottom:0;transform-origin:0 100%}
 .ov.right{left:auto;right:0}

@@ -5,7 +5,14 @@ window.ovApi.onCfg((c) => {
   cfg = c; const o = document.getElementById('ov'); o.style.transform = `scale(${c.scale || 1})`;
   o.classList.toggle('bottom', /^b/.test(c.pos || '')); o.classList.toggle('right', /r$/.test(c.pos || ''));
   document.querySelectorAll('[data-k]').forEach((el) => { el.hidden = c.show && c.show[el.dataset.k] === false; });
+  fit();
 });
+// окно оверлея подгоняется под содержимое: иначе нижние строки обрезаются, а лишнее место перекрывает игру
+let lastSize = '';
+function fit() {
+  const o = document.getElementById('ov'); const w = o.offsetWidth, h = o.offsetHeight; const k = w + 'x' + h;
+  if (k !== lastSize && w && h) { lastSize = k; window.ovApi.size(w, h); }
+}
 const pct = (v) => (v == null ? '—' : Math.round(v) + '%');
 window.ovApi.onData((d) => {
   $('game').textContent = d.game ? d.game : d.mode === 'nofps' ? 'FPS недоступен: нет разрешения' : 'ожидаю игру…';
@@ -18,6 +25,8 @@ window.ovApi.onData((d) => {
   $('ram').textContent = pct(d.ram); $('ram').className = d.ram >= 90 ? 'hot' : '';
   $('vram').textContent = d.vram != null ? d.vram + ' ГБ' : '—';
   $('temp').textContent = d.temp != null ? Math.round(d.temp) + '°' : '—'; $('temp').className = d.temp >= 83 ? 'hot' : d.temp >= 76 ? 'warm' : '';
+  const why = $('why'); why.textContent = d.why || ''; why.hidden = !d.why || (cfg.show && cfg.show.why === false);
+  fit();
   const cv = $('graph'); const c = cv.getContext('2d'); c.clearRect(0, 0, cv.width, cv.height);
   const g = d.graph || []; if (!g.length) return;
   const sorted = [...g].sort((a, b) => a - b); const med = sorted[Math.floor(sorted.length / 2)]; const top = Math.max(med * 2.5, 20);

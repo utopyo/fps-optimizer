@@ -217,7 +217,7 @@ ipcMain.handle('sys:setplan', async (_e, guid) => {
   return { ok: r.out.toLowerCase().includes(String(guid).toLowerCase()), out: r.out };
 });
 ipcMain.handle('sys:gamemode', async (_e, on) => {
-  const r = await ps(`New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name AutoGameModeEnabled -Value ${on ? 1 : 0} -Type DWord; 'ok'`);
+  const r = await ps(`if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name AutoGameModeEnabled -Value ${on ? 1 : 0} -Type DWord; 'ok'`);
   return { ok: r.out.includes('ok') };
 });
 
@@ -362,7 +362,7 @@ ipcMain.handle('tw:mouse', async (_e, off) => {
 });
 ipcMain.handle('tw:dvr', async (_e, off) => {
   const v = off ? 0 : 1;
-  const r = await ps(`New-Item 'HKCU:\\System\\GameConfigStore' -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty 'HKCU:\\System\\GameConfigStore' -Name GameDVR_Enabled -Value ${v} -Type DWord; New-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -Value ${v} -Type DWord; 'ok'`);
+  const r = await ps(`if (-not (Test-Path 'HKCU:\\System\\GameConfigStore')) { New-Item -Path 'HKCU:\\System\\GameConfigStore' -Force | Out-Null }; Set-ItemProperty 'HKCU:\\System\\GameConfigStore' -Name GameDVR_Enabled -Value ${v} -Type DWord; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null }; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -Value ${v} -Type DWord; 'ok'`);
   return { ok: r.out.includes('ok') };
 });
 ipcMain.handle('tw:ultimate', async () => {
@@ -552,20 +552,21 @@ ipcMain.handle('pm:status', async () => {
 ipcMain.handle('bench:cancel', () => { stopBench(); return true; });
 app.on('before-quit', stopBench);
 
-const NOT_GAME = new Set(['dwm.exe', 'fps optimizer.exe', 'electron.exe', 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'browser.exe', 'discord.exe', 'steamwebhelper.exe', 'explorer.exe', 'telegram.exe', 'msedgewebview2.exe', 'obs64.exe', 'searchhost.exe', 'shellexperiencehost.exe', 'startmenuexperiencehost.exe', 'textinputhost.exe', 'nvidia overlay.exe', 'gamebar.exe', 'claude.exe']);
+const NOT_GAME = new Set(['dwm.exe', 'fps optimizer.exe', 'electron.exe', 'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'browser.exe', 'discord.exe', 'steamwebhelper.exe', 'explorer.exe', 'telegram.exe', 'msedgewebview2.exe', 'obs64.exe', 'searchhost.exe', 'shellexperiencehost.exe', 'startmenuexperiencehost.exe', 'textinputhost.exe', 'nvidia overlay.exe', 'gamebar.exe', 'claude.exe',
+  'steam.exe', 'epicgameslauncher.exe', 'riotclientux.exe', 'riotclientservices.exe', 'battle.net.exe', 'eadesktop.exe', 'upc.exe', 'galaxyclient.exe', 'wallpaper32.exe', 'wallpaper64.exe', 'lively.exe', 'spotify.exe', 'teams.exe', 'ms-teams.exe', 'msteams.exe', 'code.exe', 'slack.exe', 'whatsapp.exe', 'applicationframehost.exe', 'systemsettings.exe', 'lockapp.exe', 'vivaldi.exe', 'opera_gx.exe', 'zoom.exe', 'obs32.exe', 'streamlabs obs.exe', 'medal.exe', 'overwolf.exe', 'xboxpcapp.exe', 'gamebarftserver.exe', 'radeonsoftware.exe', 'nvidia app.exe', 'nvidia share.exe', 'nvcontainer.exe', 'textinputhost.exe', 'widgets.exe', 'phoneexperiencehost.exe', 'fps optimizer.exe']);
 const NOT_CULPRIT = /^(idle|system idle process|presentmon.*|powershell|fps optimizer|dwm|audiodg|csrss)$/i;
 function parseCsvLine(l) { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; }
 function parseDT(s) { const m = String(s).match(/(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?/); if (!m) return NaN; const ms = m[7] ? +(m[7] + '000').slice(0, 3) : 0; return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], ms).getTime(); }
 function analyzeBench(csvText, samples, startMs) {
   const lines = csvText.split(/\r?\n/).filter(Boolean); if (lines.length < 2) throw new Error('файл пустой');
   const h = parseCsvLine(lines[0]); const ix = (n) => h.indexOf(n);
-  const iApp = ix('Application'), iPid = ix('ProcessID'), iMs = ix('MsBetweenPresents'), iDt = ix('CPUStartDateTime'), iT = ix('CPUStartTime');
+  const cx = csvIndex(h); const iApp = cx.app, iPid = cx.pid, iMs = cx.ms, iSw = cx.swap, iDt = ix('CPUStartDateTime'), iT = ix('CPUStartTime');
   if (iApp < 0 || iMs < 0) throw new Error('неизвестный формат');
   const groups = new Map();
   for (let k = 1; k < lines.length; k++) {
     const c = parseCsvLine(lines[k]); const appName = c[iApp]; if (!appName || NOT_GAME.has(appName.toLowerCase())) continue;
     const ms = parseFloat(c[iMs]); if (!(ms > 0) || ms > 5000) continue;
-    const key = appName + '|' + c[iPid]; let g = groups.get(key); if (!g) groups.set(key, (g = { app: appName, pid: +c[iPid], ms: [], t: [] }));
+    const key = appName + '|' + c[iPid] + '|' + (iSw >= 0 ? c[iSw] : ''); let g = groups.get(key); if (!g) groups.set(key, (g = { app: appName, pid: +c[iPid], ms: [], t: [] }));
     g.ms.push(ms); g.t.push(iDt >= 0 ? parseDT(c[iDt]) : iT >= 0 ? startMs + parseFloat(c[iT]) * 1000 : NaN);
   }
   const g = [...groups.values()].sort((a, b) => b.ms.length - a.ms.length)[0];
@@ -706,7 +707,7 @@ ipcMain.handle('as:toggle', async (_e, { src, key, name, enable }) => {
   if (src === 'run' || src === 'folder') {
     const m = String(key).match(/^(HKCU|HKLM)\|(Run|Run32|StartupFolder)$/); if (!m) return { ok: false, err: 'Эту запись так не отключить' };
     const bytes = enable ? '2,0,0,0,0,0,0,0,0,0,0,0' : '3,0,0,0,0,0,0,0,0,0,0,0';
-    const sc = `$p = '${m[1]}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\${m[2]}'; New-Item $p -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty -Path $p -Name ${psq(name)} -Value ([byte[]](${bytes})) -Type Binary`;
+    const sc = `$p = '${m[1]}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\${m[2]}'; if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null }; Set-ItemProperty -Path $p -Name ${psq(name)} -Value ([byte[]](${bytes})) -Type Binary`;
     if (m[1] === 'HKCU') { const r = await ps(sc + "; 'ok'"); return { ok: r.out.includes('ok') }; }
     const r = await psAdmin(sc); return r.ok ? { ok: true } : { ok: false, err: r.cancelled ? 'Нужно разрешение администратора' : 'Не получилось' };
   }
@@ -725,46 +726,175 @@ ipcMain.handle('as:hash', async (_e, file) => {
 });
 
 
-// =============== v1.4: оверлей FPS поверх игры ===============
+// =============== v1.4–1.5: оверлей FPS поверх игры ===============
 // Отдельное прозрачное окно поверх всех окон. Ничего не встраивается в игру, поэтому античиты его не трогают.
-// Работает в режиме «Окно без рамки» / «Полноэкранный в окне». В эксклюзивном полноэкранном режиме Windows может его не показать.
+// v1.5: окно следит за активной игрой: встаёт на её монитор, раз в секунду заново поднимается наверх,
+// FPS считается для окна, которое сейчас на переднем плане, а не для того, у кого больше кадров в истории.
 const { globalShortcut, screen, Tray, Menu } = require('electron');
-const ov = { on: false, win: null, pm: null, cfg: { pos: 'tl', scale: 1, hotkey: 'Control+Shift+O', show: { fps: true, low: true, ft: true, graph: true, gpu: true, cpu: true, ram: true, vram: true, temp: true } }, apps: new Map(), timer: null, hidden: false, mode: '' };
+const OV_W = 250, OV_H = 210;
+const ov = { on: false, win: null, pm: null, cfg: { pos: 'tl', scale: 1, hotkey: 'Control+Shift+O', show: { fps: true, low: true, ft: true, graph: true, gpu: true, cpu: true, ram: true, vram: true, temp: true, why: true } },
+  apps: new Map(), timer: null, hidden: false, mode: '', cur: null, size: null, display: null, warned: new Set(), raiseN: 0 };
 let tray = null, quitting = false;
 app.on('before-quit', () => { quitting = true; });
 function ovBroadcast() { if (win && !win.isDestroyed()) win.webContents.send('ov:state', { on: ov.on, hidden: ov.hidden, mode: ov.mode, hotkey: ov.cfg.hotkey }); }
+
+// ---------- активное окно (общее для оверлея и игрового режима) ----------
+// Только чтение: какое окно сейчас на переднем плане и какого оно размера. В чужие процессы ничего не пишется.
+const GW_SCRIPT = `
+Add-Type -Namespace FpsOpt -Name Fg -MemberDefinition @'
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+public struct RECT { public int L; public int T; public int R; public int B; }
+'@
+[void][FpsOpt.Fg]::SetProcessDPIAware()
+$last = -1; $name = ''; $path = ''
+while ($true) {
+  $h = [FpsOpt.Fg]::GetForegroundWindow(); $id = [uint32]0
+  [void][FpsOpt.Fg]::GetWindowThreadProcessId($h, [ref]$id)
+  $r = New-Object FpsOpt.Fg+RECT; [void][FpsOpt.Fg]::GetWindowRect($h, [ref]$r)
+  if ($id -ne $last) { $last = $id; $name = ''; $path = ''; $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { $name = [string]$p.ProcessName; try { $path = [string]$p.Path } catch {} } }
+  $o = [pscustomobject]@{ pid = [int]$id; name = $name; path = $path; x = $r.L; y = $r.T; w = $r.R - $r.L; h = $r.B - $r.T; min = [FpsOpt.Fg]::IsIconic($h) }
+  [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush()
+  Start-Sleep -Milliseconds 700
+}`;
+const gw = { proc: null, last: null };
+function gwNeeded() { return ov.on || boost.on; }
+function gwEnsure() {
+  if (process.platform !== 'win32') return;
+  if (!gwNeeded()) { if (gw.proc) { try { gw.proc.kill(); } catch {} gw.proc = null; } gw.last = null; return; }
+  if (gw.proc) return;
+  const p = psSpawn(GW_SCRIPT); gw.proc = p; let buf = '';
+  p.stdout.on('data', (d) => {
+    buf += d.toString(); let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l.startsWith('{')) continue;
+      let j; try { j = JSON.parse(l); } catch { continue; }
+      j.full = gwIsFull(j); gw.last = j;
+      try { ovOnForeground(j); } catch {}
+      try { boostOnForeground(j); } catch {}
+    }
+  });
+  p.on('exit', () => { if (gw.proc === p) { gw.proc = null; if (gwNeeded() && !quitting) setTimeout(gwEnsure, 3000); } });
+}
+// окно закрывает весь монитор (полный экран или «без рамки»)
+function gwRect(j) {
+  const r = { x: j.x, y: j.y, width: Math.max(1, j.w), height: Math.max(1, j.h) };
+  try { return screen.screenToDipRect(null, r); } catch { return r; }
+}
+function gwIsFull(j) {
+  if (!j || !j.pid || j.min || j.w < 200 || j.h < 200) return false;
+  const r = gwRect(j); const d = screen.getDisplayMatching(r).bounds;
+  return r.x <= d.x + 2 && r.y <= d.y + 2 && r.x + r.width >= d.x + d.width - 2 && r.y + r.height >= d.y + d.height - 2;
+}
+const exeOf = (n) => (String(n || '').toLowerCase().replace(/\.exe$/, '') + '.exe');
+
+// ---------- окно оверлея ----------
+function ovDisplay() {
+  const j = gw.last;
+  if (j && j.pid && !j.min && j.w > 0 && !NOT_GAME.has(exeOf(j.name)) && (j.full || (ov.cur && ov.cur.pid === j.pid))) {
+    try { return screen.getDisplayMatching(gwRect(j)); } catch {}
+  }
+  return ov.display || screen.getPrimaryDisplay();
+}
 function ovPlace() {
-  if (!ov.win) return; const d = screen.getPrimaryDisplay().bounds; const sc = ov.cfg.scale || 1;
-  const w = Math.round(250 * sc), h = Math.round(190 * sc), m = 12;
+  if (!ov.win || ov.win.isDestroyed()) return; const disp = ovDisplay(); ov.display = disp; const d = disp.bounds; const sc = ov.cfg.scale || 1;
+  const w = Math.ceil((ov.size ? ov.size.w : OV_W) * sc) + 2, h = Math.ceil((ov.size ? ov.size.h : OV_H) * sc) + 2, m = 12;
   const x = /l$/.test(ov.cfg.pos) ? d.x + m : d.x + d.width - w - m, y = /^t/.test(ov.cfg.pos) ? d.y + m : d.y + d.height - h - m;
-  ov.win.setBounds({ x, y, width: w, height: h });
+  const b = ov.win.getBounds(); if (b.x !== x || b.y !== y || b.width !== w || b.height !== h) ov.win.setBounds({ x, y, width: w, height: h });
+}
+// снова встать поверх всех окон: игры, которые сами делают себя «поверх всех», иначе перекрывают оверлей
+function ovRaise() {
+  if (!ov.win || ov.win.isDestroyed() || ov.hidden) return;
+  try { ov.win.setAlwaysOnTop(false); ov.win.setAlwaysOnTop(true, 'screen-saver'); if (!ov.win.isVisible()) ov.win.showInactive(); } catch {}
 }
 function ovCreate() {
-  ov.win = new BrowserWindow({ width: 250, height: 190, transparent: true, frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false, alwaysOnTop: true, backgroundColor: '#00000000',
-    webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
+  ov.win = new BrowserWindow({ width: OV_W, height: OV_H, transparent: true, frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true, hasShadow: false, show: false, alwaysOnTop: true, backgroundColor: '#00000000',
+    type: 'toolbar', thickFrame: false, webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false } });
   ov.win.setAlwaysOnTop(true, 'screen-saver'); ov.win.setIgnoreMouseEvents(true); ov.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   ov.win.loadFile(path.join(__dirname, 'overlay.html'));
-  ov.win.webContents.once('did-finish-load', () => { ov.win.webContents.send('ov:cfg', ov.cfg); if (!ov.hidden) ov.win.showInactive(); });
+  ov.win.webContents.once('did-finish-load', () => { if (!ov.win || ov.win.isDestroyed()) return; ov.win.webContents.send('ov:cfg', ov.cfg); if (!ov.hidden) { ov.win.showInactive(); ovRaise(); } });
   ovPlace(); monSub(ov.win.webContents, true);
 }
+ipcMain.on('ov:size', (e, s) => {
+  if (!ov.win || ov.win.isDestroyed() || e.sender !== ov.win.webContents || !s) return;
+  const w = Math.max(120, Math.min(600, Math.round(+s.w || 0))), h = Math.max(40, Math.min(600, Math.round(+s.h || 0)));
+  if (!ov.size || ov.size.w !== w || ov.size.h !== h) { ov.size = { w, h }; ovPlace(); }
+});
+function ovOnForeground(j) {
+  if (!ov.on || !ov.win || ov.win.isDestroyed()) return;
+  const prev = ov.fgPid; ov.fgPid = j.pid;
+  ovPlace();
+  // при смене окна поднимаемся сразу, иначе раз в ~2 секунды
+  if (prev !== j.pid || ++ov.raiseN % 3 === 0) ovRaise();
+}
+
+// ---------- кадры из PresentMon ----------
+// Столбцы ищем по заголовку: у PresentMon 1.x и 2.x они разные (MsBetweenPresents / FrameTime).
+function csvIndex(h) {
+  const f = (...n) => { for (const x of n) { const i = h.indexOf(x); if (i >= 0) return i; } return -1; };
+  return { app: f('Application'), pid: f('ProcessID'), swap: f('SwapChainAddress'), ms: f('MsBetweenPresents', 'FrameTime', 'msBetweenPresents'), sync: f('SyncInterval'), mode: f('PresentMode') };
+}
 function ovFrame(line) {
-  // строки CSV: запоминаем индексы столбцов по заголовку
-  if (line.startsWith('Application')) { const h = parseCsvLine(line); ov.ix = { app: h.indexOf('Application'), ms: h.indexOf('MsBetweenPresents') }; return; }
-  if (!ov.ix) return; const c = parseCsvLine(line); const name = c[ov.ix.app]; if (!name || NOT_GAME.has(name.toLowerCase())) return;
-  const ms = parseFloat(c[ov.ix.ms]); if (!(ms > 0) || ms > 5000) return;
-  let a = ov.apps.get(name); if (!a) ov.apps.set(name, (a = { ms: [], seen: 0 }));
-  a.ms.push(ms); a.seen = Date.now(); if (a.ms.length > 6000) a.ms.splice(0, a.ms.length - 6000);
+  if (line.startsWith('Application')) { ov.ix = csvIndex(parseCsvLine(line)); return; }
+  const ix = ov.ix; if (!ix || ix.app < 0 || ix.ms < 0) return;
+  const c = parseCsvLine(line); const name = c[ix.app]; if (!name || NOT_GAME.has(name.toLowerCase())) return;
+  const ms = parseFloat(c[ix.ms]); if (!(ms > 0) || ms > 5000) return;
+  const pid = ix.pid >= 0 ? +c[ix.pid] || 0 : 0; const now = Date.now();
+  let a = ov.apps.get(pid); if (!a) ov.apps.set(pid, (a = { name, pid, sw: new Map(), seen: 0 }));
+  const key = ix.swap >= 0 ? c[ix.swap] : '0';
+  let s = a.sw.get(key); if (!s) a.sw.set(key, (s = { ms: [], at: [], seen: 0, sync: 0, mode: '' }));
+  s.ms.push(ms); s.at.push(now); s.seen = now; a.seen = now;
+  if (ix.sync >= 0) s.sync = +c[ix.sync] || 0; if (ix.mode >= 0) s.mode = c[ix.mode] || '';
+  if (s.ms.length > 4000) { s.ms.splice(0, s.ms.length - 4000); s.at.splice(0, s.at.length - 4000); }
+}
+// сколько кадров цепочка показала за последнюю секунду (по времени прихода, а не по длине истории)
+const recentN = (s, now) => { let n = 0; for (let k = s.at.length - 1; k >= 0 && now - s.at[k] <= 1500; k--) n++; return n; };
+function ovMainSwap(a, now) { let best = null, bn = -1; for (const s of a.sw.values()) { if (now - s.seen > 2500) continue; const n = recentN(s, now); if (n > bn) { bn = n; best = s; } } return best; }
+function ovPick(now) {
+  for (const [pid, a] of ov.apps) { if (now - a.seen > 30000) ov.apps.delete(pid); }
+  const live = (pid) => { const a = ov.apps.get(pid); return a && now - a.seen <= 2500 ? a : null; };
+  // 1) окно на переднем плане рисует кадры — это и есть игра
+  const fg = gw.last && gw.last.pid ? live(gw.last.pid) : null; if (fg) return fg;
+  // 2) игра свёрнута или поверх открыт Discord — продолжаем показывать прежнюю игру
+  if (ov.cur && live(ov.cur.pid)) return live(ov.cur.pid);
+  // 3) иначе — тот, кто чаще всех рисует прямо сейчас
+  let best = null, bn = 0;
+  for (const a of ov.apps.values()) { if (now - a.seen > 2500) continue; const s = ovMainSwap(a, now); const n = s ? recentN(s, now) : 0; if (n > bn) { bn = n; best = a; } }
+  return best;
+}
+function ovVerdict(o, s, m, hz) {
+  if (s && /legacy/i.test(s.mode)) return 'Эксклюзивный полный экран';
+  if (o.fps == null) return '';
+  if (s && s.sync > 0 && hz && o.fps >= hz * 0.93 && o.fps <= hz * 1.04) return 'V-Sync держит FPS на ' + hz;
+  if (m.gpu >= 94) return 'Упор в видеокарту';
+  if (m.core >= 92 || m.cpu >= 88) return 'Упор в процессор';
+  if (o.graphMs && o.graphMs.length > 60 && m.gpu != null && m.gpu < 80 && (m.core == null || m.core < 85)) {
+    const arr = o.graphMs; const avg = arr.reduce((x, y) => x + y, 0) / arr.length; const dev = Math.sqrt(arr.reduce((x, y) => x + (y - avg) ** 2, 0) / arr.length);
+    if (dev / avg < 0.06) return 'Стоит лимит FPS';
+  }
+  return '';
 }
 function ovStats() {
-  const now = Date.now(); let best = null, bestN = 0;
-  for (const [name, a] of ov.apps) { if (now - a.seen > 2500) { if (now - a.seen > 30000) ov.apps.delete(name); continue; } if (a.ms.length > bestN) { best = name; bestN = a.ms.length; } }
+  const now = Date.now(); const a = ovPick(now);
   const m = monLast || {}; const totalMb = os.totalmem() / 1048576;
   const out = { mode: ov.mode, gpu: m.gpu, cpu: m.cpu, ram: m.avail != null ? Math.round((1 - m.avail / totalMb) * 100) : null, vram: m.vram != null ? Math.round(m.vram / 1073741824 * 10) / 10 : null, temp: m.temp, clk: m.clk };
-  if (best) {
-    const ms = ov.apps.get(best).ms; let sum = 0, k = ms.length - 1, n1 = 0; while (k >= 0 && sum < 1000) { sum += ms[k--]; n1++; }
+  ov.cur = a ? { pid: a.pid, name: a.name } : null;
+  const s = a ? ovMainSwap(a, now) : null;
+  if (a && s && s.ms.length) {
+    const ms = s.ms; let sum = 0, k = ms.length - 1, n1 = 0; while (k >= 0 && sum < 1000) { sum += ms[k--]; n1++; }
     let sum10 = 0, j = ms.length - 1; const last10 = []; while (j >= 0 && sum10 < 10000) { sum10 += ms[j]; last10.push(ms[j--]); }
     last10.sort((x, y) => y - x); const w = last10.slice(0, Math.max(1, Math.round(last10.length * 0.01)));
-    Object.assign(out, { game: best.replace(/\.exe$/i, ''), fps: Math.round(n1 / sum * 1000), ft: Math.round(sum / n1 * 10) / 10, low: Math.round(1000 / (w.reduce((x, y) => x + y, 0) / w.length)), graph: ms.slice(-150).map((x) => Math.round(x * 10) / 10) });
+    Object.assign(out, { game: a.name.replace(/\.exe$/i, ''), fps: Math.round(n1 / sum * 1000), ft: Math.round(sum / n1 * 10) / 10, low: Math.round(1000 / (w.reduce((x, y) => x + y, 0) / w.length)), graph: ms.slice(-150).map((x) => Math.round(x * 10) / 10) });
+    const hz = ov.display && ov.display.displayFrequency ? Math.round(ov.display.displayFrequency) : 0;
+    out.why = ovVerdict({ fps: out.fps, graphMs: ms.slice(-120) }, s, m, hz);
+    // эксклюзивный полный экран: Windows не даёт рисовать поверх, говорим об этом один раз на игру
+    if (/legacy/i.test(s.mode) && !ov.warned.has(a.name) && win && !win.isDestroyed()) {
+      ov.warned.add(a.name);
+      win.webContents.send('ov:exclusive', { game: out.game });
+    }
   }
   return out;
 }
@@ -774,8 +904,8 @@ async function ovStart(cfg) {
   if (ov.on) { ovApplyCfg(); return { ok: true }; }
   const sender = win && win.webContents;
   if (!(ofs.existsSync(pmPath()) && await pmSignatureOk(pmPath()))) return { ok: false, err: 'need-pm' };
-  ov.on = true; ov.hidden = false; ov.apps.clear(); ov.ix = null; ov.mode = 'user';
-  ovCreate(); ovHotkey(); ensureTray();
+  ov.on = true; ov.hidden = false; ov.apps.clear(); ov.ix = null; ov.mode = 'user'; ov.cur = null; ov.warned.clear();
+  ovCreate(); ovHotkey(); ensureTray(); gwEnsure();
   ov.pm = startPM({ session: 'FPSOptimizerLive', onLine: ovFrame, onElevate: () => { ov.mode = 'admin'; ovBroadcast(); },
     onEnd: (info) => { if (info.cancelled && sender && !sender.isDestroyed()) sender.send('ov:error', 'Без разрешения Windows оверлей показывает только нагрузку, без FPS. Нажми «Разрешить без вопросов», чтобы FPS работал всегда.'); if (ov.on) ov.mode = 'nofps'; ovBroadcast(); } });
   ov.timer = setInterval(() => { if (ov.win && !ov.win.isDestroyed()) ov.win.webContents.send('ov:data', ovStats()); }, 500);
@@ -783,12 +913,13 @@ async function ovStart(cfg) {
 }
 function ovStop() {
   if (!ov.on) return; ov.on = false; clearInterval(ov.timer); if (ov.pm) ov.pm.stop(); ov.pm = null;
-  if (ov.win && !ov.win.isDestroyed()) { monSub(ov.win.webContents, false); ov.win.destroy(); } ov.win = null;
-  try { globalShortcut.unregisterAll(); } catch {} ovBroadcast(); updateTray();
+  if (ov.win && !ov.win.isDestroyed()) { monSub(ov.win.webContents, false); ov.win.destroy(); } ov.win = null; ov.size = null;
+  try { globalShortcut.unregisterAll(); } catch {} gwEnsure(); ovBroadcast(); updateTray();
 }
-function ovToggleVisible() { if (!ov.on || !ov.win) return; ov.hidden = !ov.hidden; if (ov.hidden) ov.win.hide(); else ov.win.showInactive(); ovBroadcast(); updateTray(); }
+function ovToggleVisible() { if (!ov.on || !ov.win) return; ov.hidden = !ov.hidden; if (ov.hidden) ov.win.hide(); else { ov.win.showInactive(); ovRaise(); } ovBroadcast(); updateTray(); }
 function ovHotkey() { try { globalShortcut.unregisterAll(); globalShortcut.register(ov.cfg.hotkey, ovToggleVisible); } catch {} }
 function ovApplyCfg() { ovPlace(); if (ov.win) ov.win.webContents.send('ov:cfg', ov.cfg); ovHotkey(); }
+app.whenReady().then(() => { for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, () => { ov.display = null; ovPlace(); }); });
 function ensureTray() {
   if (tray) return updateTray();
   try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('FPS Optimizer'); tray.on('click', () => { if (win) { win.show(); win.focus(); } }); updateTray(); } catch {}
@@ -799,14 +930,168 @@ function updateTray() {
     { label: 'Открыть FPS Optimizer', click: () => { if (win) { win.show(); win.focus(); } } },
     { label: ov.on ? (ov.hidden ? 'Показать оверлей' : 'Спрятать оверлей') : 'Включить оверлей', click: () => (ov.on ? ovToggleVisible() : ovStart()) },
     ...(ov.on ? [{ label: 'Выключить оверлей', click: ovStop }] : []),
+    { label: boost.on ? 'Игровой режим: включён' : 'Игровой режим: выключен', click: () => boostSet(!boost.on) },
     { type: 'separator' }, { label: 'Выход', click: () => { quitting = true; app.quit(); } },
   ]));
 }
-// пока работает оверлей, крестик прячет окно в трей, а не закрывает программу
-app.on('browser-window-created', (_e, w) => { w.on('close', (ev) => { if (w === win && ov.on && !quitting) { ev.preventDefault(); w.hide(); if (tray) tray.displayBalloon && tray.displayBalloon({ title: 'FPS Optimizer', content: 'Оверлей работает. Программа свернулась в трей.' }); } }); });
+// пока работает оверлей или игровой режим, крестик прячет окно в трей, а не закрывает программу
+app.on('browser-window-created', (_e, w) => { w.on('close', (ev) => { if (w === win && (ov.on || boost.on) && !quitting) { ev.preventDefault(); w.hide(); if (tray) tray.displayBalloon && tray.displayBalloon({ title: 'FPS Optimizer', content: 'Программа свернулась в трей и продолжает работать.' }); } }); });
 app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} });
 ipcMain.handle('ov:start', (_e, cfg) => ovStart(cfg));
 ipcMain.handle('ov:stop', () => { ovStop(); return true; });
 ipcMain.handle('ov:config', (_e, cfg) => { ov.cfg = { ...ov.cfg, ...cfg, show: { ...ov.cfg.show, ...(cfg.show || {}) } }; if (ov.on) ovApplyCfg(); return true; });
 ipcMain.handle('ov:state', () => ({ on: ov.on, hidden: ov.hidden, mode: ov.mode, hotkey: ov.cfg.hotkey }));
-module.exports.ovStats = ovStats; module.exports.ovFrame = ovFrame; module.exports.ov = ov;
+module.exports.ovStats = ovStats; module.exports.ovFrame = ovFrame; module.exports.ov = ov; module.exports.gw = gw; module.exports.csvIndex = csvIndex;
+
+// =============== v1.5: игровой режим ===============
+// Работает, пока игра запущена, и всё возвращает, когда она закрылась:
+//  • процесс игры получает высокий приоритет — Windows отдаёт ей процессор первой;
+//  • браузеры, лаунчеры, Discord и прочий фон — приоритет ниже обычного (они не закрываются);
+//  • схема питания «Высокая производительность» (если сейчас сбалансированная);
+//  • на ПК с двумя видеокартами .exe игры навсегда закрепляется за мощной видеокартой (со следующего запуска).
+const BG_NAMES = ['chrome', 'msedge', 'firefox', 'opera', 'opera_gx', 'brave', 'browser', 'vivaldi', 'yandex', 'discord', 'steamwebhelper', 'epicgameslauncher', 'epicwebhelper', 'onedrive', 'teams', 'ms-teams', 'msteams', 'spotify', 'telegram', 'whatsapp', 'slack', 'battle.net', 'eadesktop', 'eabackgroundservice', 'origin', 'upc', 'ubisoftconnect', 'galaxyclient', 'riotclientux', 'riotclientservices', 'wallpaper32', 'wallpaper64', 'lively', 'overwolf', 'medal', 'code', 'skype', 'zoom', 'viber', 'dropbox', 'googledrivefs', 'yandexdisk2', 'icloudservices', 'adobe desktop service', 'creative cloud', 'phonexperiencehost', 'widgets', 'searchapp', 'qbittorrent', 'utorrent', 'bittorrent'];
+const LAUNCHERS = new Set(['steam', 'steamwebhelper', 'epicgameslauncher', 'riotclientservices', 'riotclientux', 'battle.net', 'eadesktop', 'upc', 'ubisoftconnect', 'galaxyclient', 'robloxplayerinstaller', 'minecraftlauncher', 'xboxpcapp', 'gamebar']);
+const boost = { on: false, active: null, last: null, busy: false, dirs: [], cand: null, opts: { prio: true, bg: true, power: true, gpu: true } };
+const boostFile = () => path.join(app.getPath('userData'), 'boost.json');
+function boostSave() { try { fs.writeFileSync(boostFile(), JSON.stringify({ on: boost.on, opts: boost.opts, pending: boost.active ? { low: boost.active.low, prevPlan: boost.active.prevPlan } : null })); } catch {} }
+function boostSend() { if (win && !win.isDestroyed()) win.webContents.send('boost:state', boostState()); updateTray(); }
+function boostState() { const a = boost.active; return { on: boost.on, opts: boost.opts, active: a ? { name: a.name, prio: a.prio, low: a.low.length, plan: a.planName, gpu: a.gpu, since: a.t0 } : null, last: boost.last }; }
+function inGameDir(p) { if (!p) return false; const lp = p.toLowerCase(); return boost.dirs.some((d) => d && lp.startsWith(d.toLowerCase().replace(/[\\/]+$/, '') + '\\')) || /\\steamapps\\common\\/i.test(p); }
+// игра = не системная программа, и либо из папки игр, либо на весь экран и рисует кадры
+function isGame(j) {
+  if (!j || !j.pid || !j.name) return false; const n = j.name.toLowerCase();
+  if (NOT_GAME.has(exeOf(n)) || LAUNCHERS.has(n) || BG_NAMES.includes(n) || /^(fps optimizer|electron|presentmon.*|powershell|pwsh|cmd|windowsterminal|conhost|taskmgr|mmc|notepad|explorer)$/i.test(n)) return false;
+  if (/launcher|crash|unins|setup|install|updater|patcher|reporter|webhelper/i.test(n)) return false;
+  if (j.path && /^[a-z]:\\windows\\/i.test(j.path)) return false;
+  if (inGameDir(j.path)) return true;
+  if (!j.full) return false;
+  // полный экран без папки игр: если оверлей включён, требуем, чтобы окно рисовало кадры
+  if (ov.on && ov.apps.size) { const a = ov.apps.get(j.pid); return !!(a && Date.now() - a.seen < 3000); }
+  return true;
+}
+const PLAN_HIGH = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
+function boostOnForeground(j) {
+  if (!boost.on || boost.busy) return;
+  if (boost.active && boost.active.pids.includes(j.pid)) return; // окончание игры отслеживает boostWatch
+  if (!isGame(j)) { boost.cand = null; return; }
+  // игра должна продержаться на переднем плане ~2 секунды: не реагируем на мелькнувшие окна
+  if (!boost.cand || boost.cand.pid !== j.pid) { boost.cand = { pid: j.pid, t: Date.now() }; return; }
+  if (Date.now() - boost.cand.t < 1800) return;
+  if (boost.active) boostAddGame(j); else boostActivate(j);
+}
+async function boostActivate(j) {
+  boost.busy = true; const o = boost.opts;
+  const names = BG_NAMES.map((n) => psq(n)).join(',');
+  const sc = `$out = [ordered]@{ prio = ''; low = @(); prevPlan = ''; plan = ''; planName = ''; gpu = $false }
+${o.prio ? `try { $g = Get-Process -Id ${+j.pid} -ErrorAction Stop; if ($g.PriorityClass -eq 'Normal' -or $g.PriorityClass -eq 'AboveNormal') { $g.PriorityClass = 'High' }; $out.prio = [string]$g.PriorityClass } catch { $out.prio = 'нет доступа' }` : ''}
+${o.bg ? `$low = @(); Get-Process -Name @(${names}) -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne ${+j.pid} } | ForEach-Object { try { if ($_.PriorityClass -eq 'Normal') { $_.PriorityClass = 'BelowNormal'; $low += $_.Id } } catch {} }; $out.low = @($low)` : ''}
+${o.power ? `$cur = [regex]::Match(((powercfg /getactivescheme) -join ' '), '[0-9a-fA-F-]{36}').Value; $out.prevPlan = $cur
+if ($cur -and $cur -notin @('${PLAN_HIGH}', 'e9a42b02-d5df-448d-aa00-03f14749eb61')) {
+  $list = (powercfg /list) -join ' '; $ult = [regex]::Matches($list, '([0-9a-fA-F-]{36})\\s+\\(([^)]*(Ultimate|Максимальная)[^)]*)\\)') | Select-Object -First 1
+  if ($ult) { $to = $ult.Groups[1].Value } else { $to = '${PLAN_HIGH}' }
+  powercfg /setactive $to 2>$null; if ($LASTEXITCODE -ne 0 -and $to -eq '${PLAN_HIGH}') { powercfg -duplicatescheme ${PLAN_HIGH} | Out-Null; powercfg /setactive ${PLAN_HIGH} }
+  $out.plan = [regex]::Match(((powercfg /getactivescheme) -join ' '), '[0-9a-fA-F-]{36}').Value; $out.planName = ((powercfg /getactivescheme) -join ' ') -replace '^.*\\(|\\).*$',''
+} else { $out.prevPlan = '' }` : ''}
+${o.gpu && j.path ? `if (@(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Remote|Basic|Virtual|Parsec|Meta' }).Count -gt 1) {
+  $k = 'HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences'; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+  if (-not (Get-ItemProperty -Path $k -Name ${psq(j.path)} -ErrorAction SilentlyContinue)) { Set-ItemProperty -Path $k -Name ${psq(j.path)} -Value 'GpuPreference=2;' -Type String; $out.gpu = $true } }` : ''}
+[pscustomobject]$out | ConvertTo-Json -Compress`;
+  const r = await ps(sc, 40000); let res = {}; try { res = JSON.parse(r.out); } catch {}
+  boost.active = { pid: j.pid, pids: [j.pid], name: j.name, t0: Date.now(), prio: res.prio || '', low: [].concat(res.low || []).map(Number).filter(Boolean), prevPlan: /^[0-9a-f-]{36}$/i.test(res.prevPlan || '') && res.plan ? res.prevPlan : '', planName: res.plan ? res.planName : '', gpu: !!res.gpu };
+  boost.busy = false; boost.cand = null; boostSave(); boostSend();
+  clearInterval(boost.watch); boost.watch = setInterval(boostWatch, 2000);
+}
+// игра запустилась из лаунчера, который остался открытым: даём приоритет и ей
+async function boostAddGame(j) {
+  const a = boost.active; boost.busy = true; boost.cand = null;
+  if (boost.opts.prio) await ps(`try { $g = Get-Process -Id ${+j.pid} -ErrorAction Stop; if ($g.PriorityClass -eq 'Normal' -or $g.PriorityClass -eq 'AboveNormal') { $g.PriorityClass = 'High' } } catch {}`);
+  if (boost.active === a) { a.pids.push(j.pid); a.name = j.name; }
+  boost.busy = false; boostSend();
+}
+function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+function boostWatch() { if (boost.active && !boost.busy && !boost.active.pids.some(alive)) boostRestore(); }
+function restoreScript(a) {
+  return `${a.low && a.low.length ? `Get-Process -Id @(${a.low.join(',')}) -ErrorAction SilentlyContinue | ForEach-Object { try { if ($_.PriorityClass -eq 'BelowNormal') { $_.PriorityClass = 'Normal' } } catch {} }` : ''}
+${a.prevPlan && /^[0-9a-f-]{36}$/i.test(a.prevPlan) ? `powercfg /setactive ${a.prevPlan}` : ''}
+'ok'`;
+}
+async function boostRestore() {
+  const a = boost.active; if (!a) return; clearInterval(boost.watch); boost.active = null; boost.busy = true;
+  await ps(restoreScript(a), 30000);
+  boost.busy = false; boost.last = { name: a.name, min: Math.round((Date.now() - a.t0) / 60000), prio: a.prio, low: a.low.length, plan: a.planName, gpu: a.gpu };
+  boostSave(); boostSend();
+}
+function boostSet(on, opts) {
+  if (opts) boost.opts = { ...boost.opts, ...opts };
+  boost.on = !!on && process.platform === 'win32';
+  if (!boost.on && boost.active) boostRestore();
+  if (boost.on) ensureTray();
+  gwEnsure(); boostSave(); boostSend();
+}
+// при выходе из программы — вернуть всё синхронно
+app.on('will-quit', () => {
+  const a = boost.active; if (!a || process.platform !== 'win32') return; boost.active = null;
+  try { const f = psFile(restoreScript(a)); require('child_process').execFileSync('powershell.exe', PS_ARGS(f), { windowsHide: true, timeout: 8000 }); try { fs.unlinkSync(f); } catch {} } catch {}
+  boostSave();
+});
+// программа упала во время игры: при следующем запуске вернуть то, что осталось
+app.whenReady().then(async () => {
+  let s = null; try { s = JSON.parse(fs.readFileSync(boostFile(), 'utf8')); } catch {}
+  if (!s) return; if (s.opts) boost.opts = { ...boost.opts, ...s.opts };
+  if (s.pending && process.platform === 'win32') { await ps(restoreScript({ low: [].concat(s.pending.low || []).map(Number).filter(Boolean), prevPlan: s.pending.prevPlan })); }
+  if (s.on) boostSet(true); else boostSave();
+});
+ipcMain.handle('boost:set', (_e, { on, opts } = {}) => { boostSet(on, opts); return boostState(); });
+ipcMain.handle('boost:state', () => boostState());
+ipcMain.handle('boost:dirs', (_e, dirs) => { boost.dirs = [].concat(dirs || []).filter((d) => typeof d === 'string' && d.length > 3).slice(0, 500); return true; });
+module.exports.isGame = isGame; module.exports.boost = boost; module.exports.boostOnForeground = boostOnForeground;
+
+// =============== v1.5: Windows для игр — реальные переключатели ===============
+// Всё в HKCU (без прав администратора) и всё обратимо.
+//  • видеокарта для игр: на ноутбуках игры часто запускаются на встроенной видеокарте — это минус 50–80% FPS;
+//  • оптимизация оконных игр (Windows 11): DX10/11-игры в окне без рамки получают тот же быстрый вывод кадров, что и полноэкранные;
+//  • оптимизация полноэкранного режима: если её выключил другой «оптимизатор», оверлеи и Alt+Tab работают хуже.
+const DXK = 'HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences';
+ipcMain.handle('tw2:status', async () => {
+  const r = await ps(`$k = Get-ItemProperty '${DXK}' -ErrorAction SilentlyContinue; $glob = [string]$k.DirectXUserGlobalSettings
+$prefs = @(); if ($k) { $k.PSObject.Properties | Where-Object { $_.Name -match '^[A-Za-z]:\\\\' } | ForEach-Object { $prefs += [pscustomobject]@{ p = $_.Name; v = [string]$_.Value } } }
+$gc = Get-ItemProperty 'HKCU:\\System\\GameConfigStore' -ErrorAction SilentlyContinue
+$gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Remote|Basic|Virtual|Parsec|Meta' } | ForEach-Object { [string]$_.Name })
+$build = [int](Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').CurrentBuildNumber
+[pscustomobject]@{ glob = $glob; prefs = @($prefs); fse = $gc.GameDVR_FSEBehaviorMode; honor = $gc.GameDVR_HonorUserFSEBehaviorMode; dvr = $gc.GameDVR_Enabled; gpus = @($gpus); build = $build } | ConvertTo-Json -Compress -Depth 4`);
+  try { const j = JSON.parse(r.out); j.prefs = [].concat(j.prefs || []); j.gpus = [].concat(j.gpus || []); j.windowed = /SwapEffectUpgradeEnable=1/.test(j.glob || ''); return { ok: true, ...j }; } catch { return { ok: false }; }
+});
+ipcMain.handle('tw2:windowed', async (_e, on) => {
+  const r = await ps(`if (-not (Test-Path '${DXK}')) { New-Item -Path '${DXK}' -Force | Out-Null }
+$v = [string](Get-ItemProperty '${DXK}' -ErrorAction SilentlyContinue).DirectXUserGlobalSettings
+$parts = @($v -split ';' | Where-Object { $_ -and $_ -notmatch '^SwapEffectUpgradeEnable=' }); $parts += 'SwapEffectUpgradeEnable=${on ? 1 : 0}'
+Set-ItemProperty -Path '${DXK}' -Name DirectXUserGlobalSettings -Value (($parts -join ';') + ';') -Type String; 'ok'`);
+  return { ok: r.out.includes('ok') };
+});
+ipcMain.handle('tw2:fso', async () => {
+  const r = await ps(`$k = 'HKCU:\\System\\GameConfigStore'; Remove-ItemProperty -Path $k -Name GameDVR_FSEBehaviorMode -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $k -Name GameDVR_HonorUserFSEBehaviorMode -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $k -Name GameDVR_FSEBehavior -ErrorAction SilentlyContinue; 'ok'`);
+  return { ok: r.out.includes('ok') };
+});
+// .exe игр в папках: крупные исполняемые файлы, без установщиков и отчётов об ошибках
+const SKIP_EXE = /unins|setup|install|redist|vc_?redist|dxsetup|crash|report|helper|easyanticheat|battleye|beservice|ue4prereq|dotnet|vcredist|uploader|updater|launcherpatcher|cefprocess|webhelper|unitycrashhandler|zfgamebrowser/i;
+function findExes(dir, depth = 0, out = []) {
+  if (depth > 4 || out.length > 40) return out; let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of ents) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (!/^(_commonredist|redist|directx|support|__installer|prereq|crashreport|engine\\extras|logs|saves?)$/i.test(e.name)) findExes(p, depth + 1, out); }
+    else if (/\.exe$/i.test(e.name) && !SKIP_EXE.test(e.name)) { try { if (fs.statSync(p).size > 4 * 1048576) out.push(p); } catch {} }
+  }
+  return out;
+}
+ipcMain.handle('tw2:gpuGames', async (_e, dirs) => {
+  const exes = [...new Set([].concat(dirs || []).filter((d) => typeof d === 'string' && fs.existsSync(d)).flatMap((d) => findExes(d).slice(0, 6)))].slice(0, 300);
+  if (!exes.length) return { ok: true, n: 0 };
+  const lines = exes.map((p) => `if (-not (Get-ItemProperty -Path $k -Name ${psq(p)} -ErrorAction SilentlyContinue)) { Set-ItemProperty -Path $k -Name ${psq(p)} -Value 'GpuPreference=2;' -Type String; $n++ }`).join('\n');
+  const r = await ps(`$k = '${DXK}'; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; $n = 0\n${lines}\n'ok ' + $n`, 60000);
+  const m = r.out.match(/ok (\d+)/); return m ? { ok: true, n: +m[1], total: exes.length } : { ok: false };
+});
+ipcMain.handle('tw2:gpuReset', async () => {
+  // убираем только наши записи («мощная видеокарта»), выбор, сделанный в Параметрах вручную на другое, не трогаем
+  const r = await ps(`$k = '${DXK}'; $n = 0; $it = Get-ItemProperty $k -ErrorAction SilentlyContinue; if ($it) { $it.PSObject.Properties | Where-Object { $_.Name -match '^[A-Za-z]:\\\\' -and [string]$_.Value -eq 'GpuPreference=2;' } | ForEach-Object { Remove-ItemProperty -Path $k -Name $_.Name; $n++ } }; 'ok ' + $n`);
+  const m = r.out.match(/ok (\d+)/); return m ? { ok: true, n: +m[1] } : { ok: false };
+});

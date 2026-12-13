@@ -91,7 +91,7 @@ function nav(v) {
   document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === v || (v === 'game' && b.dataset.nav === 'games')));
   $('modeBar').classList.toggle('on', v === 'games' || v === 'game');
-  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); } if (v === 'games') renderGames(); if (v === 'boost') { loadProcs(); if (!cleanLoaded) scanClean(); }
+  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') { loadProcs(); if (!cleanLoaded) scanClean(); }
   if (v === 'home') renderHome();
   if (v === 'bench') renderBenchHist();
   if (v === 'ov') ovRefresh();
@@ -333,11 +333,15 @@ async function scan() {
   const n = GAMES.filter((g) => gameDir(g)).length;
   $('scanInfo').textContent = SCAN.steamPath ? `Steam: ${SCAN.steamPath}, библиотек: ${SCAN.libraries.length}. Найдено игр из списка: ${n}` : `Steam не найден. Найдено игр из списка: ${n}`;
   renderGames(); if ($('v-home').classList.contains('on')) renderHome();
+  if (API.boostDirs) API.boostDirs(allGameDirs());
 }
 $('rescanBtn').addEventListener('click', scan);
+function allGameDirs() { if (!SCAN) return []; return [...Object.values(SCAN.steam || {}), ...Object.values(SCAN.other || {})].map((x) => x && x.dir).filter(Boolean); }
 
 // ---------- Windows ----------
 const WSTAT = [];
+let TW2 = null;
+async function loadTw2() { if (!API.tw2Status) return; const r = await API.tw2Status(); if (r && r.ok) { TW2 = r; if ($('v-win').classList.contains('on')) renderWin(); } }
 function renderWin() {
   const items = [];
   const g = gpuObj(); const vendor = g ? g.vendor : null;
@@ -352,6 +356,16 @@ function renderWin() {
   add(HW ? (gm === 0 ? '⚠️' : '✅') : '•', 'Игровой режим Windows', gm === 0 ? 'Выключен. Он даёт игре приоритет и не даёт Windows Update мешать.' : 'Включён (по умолчанию в Windows 10/11).', '<button class="btn small" data-act="gmOn">Включить</button><button class="btn ghost small" data-url="ms-settings:gaming-gamemode">Открыть</button>');
   const hags = HW ? HW.hags : null;
   add(HW ? (hags === 2 ? '✅' : '⚠️') : '•', 'Аппаратное планирование GPU (HAGS)', hags === 2 ? 'Включено.' : 'Включи: Параметры → Система → Дисплей → Графика → Изменить параметры графики по умолчанию. Нужна перезагрузка. Обязательно для генерации кадров DLSS 3.', '<button class="btn ghost small" data-url="ms-settings:display-advancedgraphics">Открыть настройки</button>');
+  if (TW2) {
+    const multi = TW2.gpus.length > 1; const ours = TW2.prefs.filter((x) => x.v === 'GpuPreference=2;').length;
+    add(multi ? (ours ? '✅' : '⚠️') : '✅', 'Видеокарта для игр', multi ? (ours ? `Мощная видеокарта закреплена за ${ours} .exe игр. Новые игры закрепляются автоматически в игровом режиме.` : 'В компьютере две видеокарты (' + esc(TW2.gpus.join(' + ')) + '). Игры могут запускаться на встроенной и терять 50–80% FPS. Закрепи за ними мощную.') : 'Видеокарта одна (' + esc(TW2.gpus[0] || '?') + '), игры и так работают на ней.',
+      multi ? '<button class="btn small" data-act="gpuGames">Закрепить за играми</button>' + (ours ? '<button class="btn ghost small" data-act="gpuReset">Убрать</button>' : '') : '');
+    if (TW2.build >= 22000) add(TW2.windowed ? '✅' : '⚠️', 'Оптимизация оконных игр', TW2.windowed ? 'Включена: игры на DirectX 10/11 в режиме «Окно без рамки» выводят кадры так же быстро, как в полноэкранном, с меньшей задержкой.' : 'Выключена. Включи: игры в окне без рамки получат быстрый вывод кадров (меньше задержка, иногда выше FPS), а оверлей будет виден.',
+      TW2.windowed ? '<button class="btn ghost small" data-act="winOff">Выключить</button>' : '<button class="btn small" data-act="winOn">Включить</button>');
+    const fsoOff = TW2.fse === 2 || TW2.honor === 1;
+    add(fsoOff ? '⚠️' : '✅', 'Оптимизация полноэкранного режима', fsoOff ? 'Выключена (обычно это делают другие «оптимизаторы»). Из-за этого игры уходят в эксклюзивный полный экран: оверлеи не видны, Alt+Tab долгий, а FPS не выше. Лучше вернуть как в Windows по умолчанию.' : 'Как в Windows по умолчанию: игры на весь экран работают быстро и поверх них виден оверлей.',
+      fsoOff ? '<button class="btn small" data-act="fsoFix">Вернуть</button>' : '');
+  }
   const drv = vendor === 'nvidia' ? ['https://www.nvidia.com/ru-ru/drivers/', 'NVIDIA'] : vendor === 'amd' ? ['https://www.amd.com/ru/support/download/drivers.html', 'AMD'] : ['https://www.intel.com/content/www/us/en/download-center/home.html', 'Intel'];
   add('🔄', 'Драйвер видеокарты', 'Обновляй его раз в 1–2 месяца с сайта производителя. После обновления первые 1–2 запуска игры могут подлагивать: собирается кэш шейдеров.', `<button class="btn small" data-url="${drv[0]}">Сайт ${drv[1]}</button>`);
   if (vendor === 'nvidia') add('🟩', 'Панель управления NVIDIA', 'Управление параметрами 3D → <b>Размер кэша шейдеров: Неограниченно</b> (главное средство от фризов), Режим управления электропитанием: Максимальная производительность, Режим низкой задержки: Вкл, Вертикальный синхроимпульс: Выкл.');
@@ -377,6 +391,14 @@ $('winList').addEventListener('click', async (e) => {
     const r = await API.setPower(a.dataset.act === 'powerHigh' ? 'high' : 'balanced');
     toast(r.ok ? 'Схема питания изменена' : 'Не получилось изменить схему', !r.ok);
     if (HW && r.out) HW.plan = r.out; renderWin();
+  }
+  if (['gpuGames', 'gpuReset', 'winOn', 'winOff', 'fsoFix'].includes(a.dataset.act)) {
+    a.disabled = true; const act = a.dataset.act; let r;
+    if (act === 'gpuGames') { r = await API.tw2GpuGames(allGameDirs()); toast(r.ok ? (r.n ? `Мощная видеокарта закреплена за ${r.n} .exe. Сработает со следующего запуска игры.` : 'Новых игр для закрепления не нашлось') : 'Не получилось', !r.ok); }
+    if (act === 'gpuReset') { r = await API.tw2GpuReset(); toast(r.ok ? 'Закрепление убрано' : 'Не получилось', !r.ok); }
+    if (act === 'winOn' || act === 'winOff') { r = await API.tw2Windowed(act === 'winOn'); toast(r.ok ? 'Готово. Сработает со следующего запуска игры.' : 'Не получилось', !r.ok); }
+    if (act === 'fsoFix') { r = await API.tw2Fso(); toast(r.ok ? 'Вернул как в Windows по умолчанию. Перезапусти игры.' : 'Не получилось', !r.ok); }
+    await loadTw2(); return;
   }
   if (a.dataset.act === 'gmOn') { const r = await API.setGameMode(true); toast(r.ok ? 'Игровой режим включён' : 'Не получилось', !r.ok); if (HW && r.ok) HW.gamemode = 1; renderWin(); }
 });
@@ -889,3 +911,48 @@ $('pmAllow').addEventListener('click', async () => {
   else toast(r.err, true);
 });
 if (API.onBench) API.onBench('elevate', () => benchState('Windows спрашивает разрешение: нажми «Да». Чтобы больше не спрашивала, на странице «Оверлей» нажми «Разрешить без вопросов».', 0));
+
+
+// =============== v1.5: игровой режим и «Настроить всё» ===============
+const BS_KEY = 'fpsopt-boost';
+function bsOpts() { const o = {}; document.querySelectorAll('#bsOpts [data-b]').forEach((i) => (o[i.dataset.b] = i.checked)); return o; }
+function bsRender(st) {
+  if (!st) return;
+  $('bsBtn').textContent = st.on ? 'Выключить' : 'Включить'; $('bsBtn').className = st.on ? 'btn ghost big' : 'btn big';
+  $('bsTag').textContent = !st.on ? 'выключен' : st.active ? 'работает: ' + st.active.name : 'ждёт игру';
+  $('bsTag').style.color = st.on ? 'var(--ice)' : '';
+  if (st.opts) document.querySelectorAll('#bsOpts [data-b]').forEach((i) => { if (st.opts[i.dataset.b] != null) i.checked = !!st.opts[i.dataset.b]; });
+  const parts = (x) => [x.prio ? 'приоритет игры: ' + ({ High: 'высокий', AboveNormal: 'выше обычного', Normal: 'обычный' }[x.prio] || x.prio) : '', x.low ? 'фоновых программ понижено: ' + x.low : '', x.plan ? 'питание: ' + x.plan : '', x.gpu ? 'игра закреплена за мощной видеокартой (со следующего запуска)' : ''].filter(Boolean).join(' · ');
+  $('bsInfo').innerHTML = st.active ? '<b>Сейчас: ' + esc(st.active.name) + '</b> — ' + esc(parts(st.active) || 'ничего менять не пришлось') :
+    st.last ? 'Последняя игра: ' + esc(st.last.name) + ' (' + st.last.min + ' мин) — ' + esc(parts(st.last) || 'без изменений') + '. Всё возвращено.' :
+    st.on ? 'Запусти игру: через пару секунд режим включится сам. Проверить разницу можно на странице «Замер FPS».' : '';
+}
+if (API.boostState) {
+  API.boostState().then(bsRender); API.onBoost(bsRender);
+  $('bsBtn').addEventListener('click', async () => { const st = await API.boostState(); bsRender(await API.boostSet({ on: !st.on, opts: bsOpts() })); if (!st.on) toast('Игровой режим включён. Запускай игру.'); });
+  document.querySelectorAll('#bsOpts input').forEach((i) => i.addEventListener('change', async () => bsRender(await API.boostSet({ on: (await API.boostState()).on, opts: bsOpts() }))));
+} else { $('bsBtn').addEventListener('click', () => toast('Игровой режим работает только в Windows', true)); }
+
+// оверлей заметил эксклюзивный полный экран
+if (API.onOv) API.onOv('exclusive', async (d) => {
+  const t = TW2 || (API.tw2Status ? await API.tw2Status() : null); const fsoOff = t && (t.fse === 2 || t.honor === 1);
+  const ok = await ask('Оверлей не виден в ' + esc(d.game), `Игра работает в <b>эксклюзивном полноэкранном режиме</b>: в нём Windows не даёт ничему рисовать поверх игры. Поставь в настройках игры режим экрана <b>«Окно без рамки»</b> или <b>«Полноэкранный в окне»</b> — на Windows 10/11 это не снижает FPS.${fsoOff ? '<br><br>Ещё у тебя выключена оптимизация полноэкранного режима Windows (так делают другие «оптимизаторы»). Из-за неё игры и уходят в эксклюзивный режим. Вернуть как по умолчанию?' : ''}`, fsoOff ? 'Вернуть' : 'Понятно');
+  if (ok && fsoOff) { const r = await API.tw2Fso(); toast(r.ok ? 'Готово. Перезапусти игру.' : 'Не получилось', !r.ok); loadTw2(); }
+});
+
+$('winAll').addEventListener('click', async () => {
+  if (!API.tw2Status) { toast('Работает только в Windows', true); return; }
+  const b = $('winAll'); b.disabled = true; b.textContent = 'Применяю…'; const done = [];
+  try {
+    const t = await API.tw2Status();
+    const p = await API.setPower('high'); if (p.ok) { done.push('питание'); if (HW && p.out) HW.plan = p.out; }
+    const g = await API.setGameMode(true); if (g.ok) { done.push('игровой режим Windows'); if (HW) HW.gamemode = 1; }
+    if (API.twDvr) { const d = await API.twDvr(true); if (d.ok) done.push('фоновая запись Xbox выключена'); }
+    if (t.ok && t.build >= 22000 && !t.windowed) { const w = await API.tw2Windowed(true); if (w.ok) done.push('оптимизация оконных игр'); }
+    if (t.ok && (t.fse === 2 || t.honor === 1)) { const f = await API.tw2Fso(); if (f.ok) done.push('полноэкранный режим как по умолчанию'); }
+    if (t.ok && t.gpus.length > 1) { const v = await API.tw2GpuGames(allGameDirs()); if (v.ok && v.n) done.push(`мощная видеокарта для ${v.n} .exe`); }
+  } catch {}
+  b.disabled = false; b.textContent = 'Применить';
+  toast(done.length ? 'Сделано: ' + done.join(', ') : 'Не получилось применить', !done.length);
+  await loadTw2(); renderWin(); if (typeof renderTweaks === 'function') renderTweaks();
+});

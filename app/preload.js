@@ -18,5 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   ovStart: call('ov:start'), ovStop: call('ov:stop'), ovConfig: call('ov:config'), ovState: call('ov:state'),
   onOv: (ev, cb) => ipcRenderer.on('ov:' + ev, (_e, d) => cb(d)),
   pmAllow: call('pm:allow'), pmStatus: call('pm:status'),
+  boostSet: call('boost:set'), boostState: call('boost:state'), boostDirs: call('boost:dirs'), onBoost: (cb) => ipcRenderer.on('boost:state', (_e, d) => cb(d)),
+  tw2Status: call('tw2:status'), tw2Windowed: call('tw2:windowed'), tw2Fso: call('tw2:fso'), tw2GpuGames: call('tw2:gpuGames'), tw2GpuReset: call('tw2:gpuReset'),
   twStatus: call('tw:status'), twMouse: call('tw:mouse'), twDvr: call('tw:dvr'), twUltimate: call('tw:ultimate'), twVisual: call('tw:visual'), twStartup: call('tw:startup'),
 });
