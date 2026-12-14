@@ -475,6 +475,7 @@ ipcMain.handle('clean:cleanmgr', () => { execFile('cleanmgr.exe', [], { windowsH
 
 // ---------- сеть ----------
 function pingHost(host, n = 20) {
+  if (/^gamelift-ping[\w-]*\.[\w-]+\.api\.aws$/.test(host)) return udpPing(host, n);
   return new Promise((res) => execFile('ping', ['-n', String(n), '-w', '1000', host], { windowsHide: true, timeout: n * 1500 + 5000 }, (_e, out) => {
     const t = []; const re = /[=<](\d+)\S*\s+TTL=/gi; let m;
     while ((m = re.exec(String(out || '')))) t.push(+m[1]);
@@ -483,6 +484,46 @@ function pingHost(host, n = 20) {
     res({ host, sent: n, recv: t.length, loss: Math.round((1 - t.length / n) * 100), avg: avg == null ? null : Math.round(avg), min: t.length ? Math.min(...t) : null, max: t.length ? Math.max(...t) : null, jitter: t.length > 1 ? Math.round(jit / (t.length - 1)) : 0 });
   }));
 }
+// Серверы Valorant стоят в дата-центрах AWS. У AWS в каждом из них есть «маяк» для замера пинга (UDP, порт 7770):
+// посылаем пакет, он сразу отвечает. Не чаще 3 пакетов в секунду с одного порта, поэтому шаг 350 мс.
+// Если маяк молчит (порт закрыт роутером или фаерволом), пробуем обычный ping до того же адреса.
+const dgram = require('dgram');
+const dns = require('dns');
+async function udpPing(host, n = 10) {
+  let ip; try { ip = (await dns.promises.lookup(host, { family: 4 })).address; } catch { return { host, sent: n, recv: 0, loss: 100, avg: null, min: null, max: null, jitter: 0 }; }
+  const t = await new Promise((res) => {
+    const sock = dgram.createSocket('udp4'); const out = []; let i = 0, sentAt = 0, waiting = false, timer = null;
+    const finish = () => { clearTimeout(timer); try { sock.close(); } catch {} res(out); };
+    const next = () => {
+      if (i >= n) return finish();
+      i++; waiting = true; sentAt = performance.now();
+      sock.send(Buffer.from('fpsopt-ping'), 7770, ip, (err) => { if (err) waiting = false; });
+      timer = setTimeout(() => { waiting = false; next(); }, 1000);
+    };
+    sock.on('message', () => {
+      if (!waiting) return; waiting = false; out.push(Math.round(performance.now() - sentAt)); clearTimeout(timer);
+      timer = setTimeout(next, 350);
+    });
+    sock.on('error', finish);
+    next();
+  });
+  if (!t.length) { const r = await pingHost(ip, Math.min(n, 10)); return { ...r, host }; }
+  const avg = t.reduce((a, b) => a + b, 0) / t.length;
+  let jit = 0; for (let k = 1; k < t.length; k++) jit += Math.abs(t[k] - t[k - 1]);
+  return { host, sent: n, recv: t.length, loss: Math.round((1 - t.length / n) * 100), avg: Math.round(avg), min: Math.min(...t), max: Math.max(...t), jitter: t.length > 1 ? Math.round(jit / (t.length - 1)) : 0 };
+}
+// Города серверов Valorant и дата-центры AWS, в которых они стоят. Варшава и Стамбул — собственные площадки Riot,
+// маяков у них нет, поэтому их пинг виден только в самой игре.
+const GL = (code, lz) => `gamelift-ping${lz ? '-' + lz : ''}.${code}.api.aws`;
+const VALORANT_SERVERS = [
+  ['EU', 'Франкфурт', GL('eu-central-1')], ['EU', 'Париж', GL('eu-west-3')], ['EU', 'Стокгольм', GL('eu-north-1')], ['EU', 'Лондон', GL('eu-west-2')],
+  ['EU', 'Мадрид', GL('eu-south-2')], ['EU', 'Бахрейн', GL('me-south-1')],
+  ['NA', 'Вирджиния', GL('us-east-1')], ['NA', 'Орегон', GL('us-west-2')], ['NA', 'Сев. Калифорния', GL('us-west-1')], ['NA', 'Техас', GL('us-east-1', 'dfw')],
+  ['NA', 'Иллинойс', GL('us-east-1', 'chi')], ['NA', 'Джорджия', GL('us-east-1', 'atl')],
+  ['LATAM', 'Майами', GL('us-east-1', 'mia')], ['LATAM', 'Мехико', GL('mx-central-1')], ['BR', 'Сан-Паулу', GL('sa-east-1')],
+  ['KR', 'Сеул', GL('ap-northeast-2')], ['AP', 'Токио', GL('ap-northeast-1')], ['AP', 'Гонконг', GL('ap-east-1')], ['AP', 'Сингапур', GL('ap-southeast-1')],
+  ['AP', 'Сидней', GL('ap-southeast-2')], ['AP', 'Мумбаи', GL('ap-south-1')],
+].map(([shard, city, ip]) => ({ id: ip, desc: `${city} (${shard})`, ip }));
 ipcMain.handle('net:ping', async (_e, hosts) => Promise.all([].concat(hosts).slice(0, 4).map((h) => pingHost(String(h).replace(/[^\w.\-]/g, '')))));
 ipcMain.handle('net:flushdns', () => new Promise((res) => execFile('ipconfig', ['/flushdns'], { windowsHide: true }, (e) => res({ ok: !e }))));
 
@@ -747,6 +788,15 @@ module.exports.analyzeBench = analyzeBench;
 
 // =============== v1.3: лучший сервер Valve ===============
 ipcMain.handle('net:sdr', async (e, appid) => {
+  if (appid === 'valorant') {
+    const out = []; let done = 0;
+    for (let i = 0; i < VALORANT_SERVERS.length; i += 7) {
+      const part = await Promise.all(VALORANT_SERVERS.slice(i, i + 7).map((p) => pingHost(p.ip, 6).then((r) => ({ ...p, ping: r.avg, loss: r.loss }))));
+      out.push(...part); done += part.length;
+      if (!e.sender.isDestroyed()) e.sender.send('net:sdrprogress', Math.round(done / VALORANT_SERVERS.length * 100));
+    }
+    return { ok: true, list: out.sort((a, b) => (a.ping == null) - (b.ping == null) || a.ping - b.ping) };
+  }
   if (!/^\d+$/.test(String(appid))) return { ok: false, err: 'Неверная игра' };
   let cfg;
   try { const r = await net.fetch(`https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=${appid}`, { headers: { 'User-Agent': 'FPS-Optimizer' } }); cfg = await r.json(); }
@@ -828,6 +878,12 @@ ipcMain.handle('net:bloat', async (e) => {
 async function nearestHosts(appid, custom, step = () => {}) {
   const ip = String(custom || '').trim();
   if (ip) { if (!/^[\w.\-]+$/.test(ip)) return { ok: false, err: 'Неверный адрес' }; return { ok: true, hosts: [{ desc: 'Твой адрес', ip }] }; }
+  if (appid === 'valorant') {
+    step('Ищу ближайшие серверы Valorant…');
+    const quick = await Promise.all(VALORANT_SERVERS.map((p) => pingHost(p.ip, 3).then((r) => ({ ...p, ping: r.avg }))));
+    const hosts = quick.filter((p) => p.ping != null).sort((a, b) => a.ping - b.ping).slice(0, 3).map(({ desc, ip }) => ({ desc, ip }));
+    return hosts.length ? { ok: true, hosts } : { ok: false, err: 'Серверы Valorant не отвечают. Возможно, роутер или антивирус режет пинг.' };
+  }
   if (!/^\d+$/.test(String(appid))) return { ok: false, err: 'Неверная игра' };
   step('Получаю список серверов у Steam…');
   let cfg; try { const r = await net.fetch(`https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=${appid}`, { headers: { 'User-Agent': 'FPS-Optimizer' } }); cfg = await r.json(); } catch { return { ok: false, err: 'Нет связи со Steam' }; }
