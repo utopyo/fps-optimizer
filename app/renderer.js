@@ -91,7 +91,7 @@ function nav(v) {
   document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === v || (v === 'game' && b.dataset.nav === 'games')));
   $('modeBar').classList.toggle('on', v === 'games' || v === 'game');
-  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') { loadProcs(); if (!cleanLoaded) scanClean(); }
+  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') loadProcs(); if (v === 'clean' && !cleanLoaded) scanClean(); if (v === 'net' && !WARP) warpRefresh();
   if (v === 'home') renderHome();
   if (v === 'bench') renderBenchHist();
   if (v === 'ov') ovRefresh();
@@ -508,21 +508,63 @@ $('procKill').addEventListener('click', async () => {
   const r = await API.procKill(ids); toast(`Закрыто: ${r.done}${r.fail ? `, не удалось: ${r.fail}` : ''}`); setTimeout(loadProcs, 800);
 });
 
-// ---------- очистка ----------
-let cleanLoaded = false;
-async function scanClean() {
-  if (!API.cleanScan) return; cleanLoaded = true; $('cleanList').innerHTML = '<div class="hint">Считаю размер…</div>';
-  const list = await API.cleanScan();
-  $('cleanList').innerHTML = list.filter((t) => t.exists).map((t) => `<label class="pitem"><input type="checkbox" data-clean="${t.id}" ${t.safe ? 'checked' : ''}>
-    <div><b>${esc(t.name)}</b><small>${esc(t.why)}</small></div><div class="pm">${fmtMB(t.size)}</div></label>`).join('') || '<div class="hint">Нечего чистить.</div>';
+// ---------- очистка диска ----------
+let cleanLoaded = false, CLEAN = null;
+const fmtGB = (b) => b >= 1099511627776 ? (b / 1099511627776).toFixed(2) + ' ТБ' : (b / 1073741824).toFixed(b >= 107374182400 ? 0 : 1) + ' ГБ';
+const fmtSz = (b) => b == null ? '—' : b < 1048576 ? (b > 0 ? '< 1 МБ' : '0 МБ') : fmtMB(b);
+function cleanItem(t, admin) {
+  const off = !admin && !t.exists;
+  return `<label class="pitem${off ? ' dis' : ''}"><input type="checkbox" data-${admin ? 'adm' : 'clean'}="${t.id}" data-size="${t.size || 0}" ${t.safe && !off && (t.size == null || t.size > 0) ? 'checked' : ''} ${off ? 'disabled' : ''}>
+    <div><b>${esc(t.name)}</b><small>${esc(t.why)}</small>${t.busy ? '<small class="busy">Программа сейчас открыта: закрой её, чтобы почистить всё.</small>' : ''}</div>
+    <div class="pm">${admin && t.size == null ? '<span class="hint">узнаем после</span>' : fmtSz(t.size)}</div></label>`;
 }
+function cleanSum() {
+  const boxes = [...document.querySelectorAll('#cleanList input:checked')];
+  const sum = boxes.reduce((a, i) => a + Number(i.dataset.size || 0), 0);
+  $('cleanSum').textContent = boxes.length ? `Отмечено примерно на ${fmtSz(sum)}` : 'Ничего не отмечено';
+}
+async function scanClean() {
+  if (!API.cleanScan) return; cleanLoaded = true;
+  $('cleanList').innerHTML = '<div class="hint" style="margin-top:12px">Считаю, сколько места можно освободить… Большие кэши считаются до минуты.</div>';
+  $('cleanSum').textContent = ''; $('cleanScan').disabled = true;
+  try { CLEAN = await API.cleanScan(); } catch { CLEAN = null; }
+  $('cleanScan').disabled = false;
+  if (!CLEAN) { $('cleanList').innerHTML = '<div class="hint" style="margin-top:12px">Не получилось посчитать.</div>'; return; }
+  $('driveList').innerHTML = CLEAN.drives.map((d) => {
+    const used = d.size - d.free, pct = Math.round(used / d.size * 100), low = d.free / d.size < 0.1 || d.free < 20 * 1073741824;
+    return `<div class="drive${low ? ' low' : ''}"><div class="row between"><b>${esc(d.id)} ${esc(d.label || 'Локальный диск')}</b><span class="hint">${pct}%</span></div>
+      <div class="bar"><i class="${pct >= 90 ? 'hot' : pct >= 80 ? 'warm' : ''}" style="width:${pct}%"></i></div>
+      <div class="hint">Свободно <b>${fmtGB(d.free)}</b> из ${fmtGB(d.size)}</div>
+      ${low ? '<div class="hint" style="color:var(--amber);margin-top:4px">Мало места: игры и обновления могут не установиться, а SSD на почти полном диске работает медленнее.</div>' : ''}</div>`;
+  }).join('') || '<div class="hint">Диски не найдены.</div>';
+  const groups = {}; for (const t of CLEAN.list) (groups[t.group] = groups[t.group] || []).push(t);
+  let html = Object.entries(groups).map(([g, l]) => `<div class="cgroup">${esc(g)}</div><div class="plist">${l.map((t) => cleanItem(t, false)).join('')}</div>`).join('');
+  if (CLEAN.admin.length) html += `<div class="cgroup">Системное · Windows спросит разрешение администратора</div><div class="plist">${CLEAN.admin.map((t) => cleanItem(t, true)).join('')}</div>`;
+  $('cleanList').innerHTML = html;
+  cleanSum();
+}
+$('cleanList').addEventListener('change', cleanSum);
 $('cleanScan').addEventListener('click', scanClean);
 $('cleanRun').addEventListener('click', async () => {
-  const ids = [...document.querySelectorAll('#cleanList input:checked')].map((i) => i.dataset.clean);
-  if (!ids.length) { toast('Ничего не отмечено'); return; }
-  $('cleanRun').disabled = true; const r = await API.cleanRun(ids); $('cleanRun').disabled = false;
-  toast(`Освобождено ${fmtMB(r.freed)}${r.skipped ? ` (занятых файлов пропущено: ${r.skipped})` : ''}`); scanClean();
+  const ids = [...document.querySelectorAll('#cleanList input[data-clean]:checked')].map((i) => i.dataset.clean);
+  const adm = [...document.querySelectorAll('#cleanList input[data-adm]:checked')].map((i) => i.dataset.adm);
+  if (!ids.length && !adm.length) { toast('Ничего не отмечено'); return; }
+  const warn = [];
+  if (ids.includes('recycle')) warn.push('<li><b>Корзина</b> очистится насовсем, восстановить файлы будет нельзя.</li>');
+  if (ids.some((i) => ['dx', 'nv', 'amd', 'steamshader'].includes(i))) warn.push('<li><b>Кэш шейдеров:</b> первые запуски игр будут подлагивать, пока он собирается заново.</li>');
+  if (adm.includes('hiber')) warn.push('<li><b>Гибернация</b> и быстрый запуск Windows выключатся.</li>');
+  if (warn.length && !(await ask('Точно удалить?', `<ul>${warn.join('')}</ul>`, 'Удалить'))) return;
+  const b = $('cleanRun'); b.disabled = true; b.textContent = adm.length ? 'Жду разрешения Windows…' : 'Чищу…';
+  let r; try { r = await API.cleanRun(ids, adm); } catch (e) { r = { ok: false, err: e.message }; }
+  b.disabled = false; b.textContent = 'Очистить отмеченное';
+  if (!r.ok) { toast(r.err || 'Не получилось', true); return; }
+  let msg = `Освобождено ${fmtSz(r.freed)}`;
+  if (r.skipped) msg += ` · занятых файлов пропущено: ${r.skipped}`;
+  if (r.admin && r.admin.cancelled) msg += ' · системное не очищено: нет разрешения администратора';
+  toast(msg, !!(r.admin && r.admin.cancelled)); scanClean();
 });
+$('cleanMgr').addEventListener('click', () => API.cleanMgr && API.cleanMgr());
+$('storageSense').addEventListener('click', () => API.openUrl && API.openUrl('ms-settings:storagesense'));
 $('startupBtn').addEventListener('click', async () => {
   const l = await API.twStartup();
   $('startupList').innerHTML = l.length ? l.map((x) => `<div class="pitem" style="grid-template-columns:1fr"><div><b>${esc(x.Name)}</b><small>${esc(x.Location || '')} · ${esc(String(x.Command || '').slice(0, 120))}</small></div></div>`).join('') : '<div class="hint">Список пуст или недоступен.</div>';
@@ -661,7 +703,7 @@ $('prepBtn').addEventListener('click', async () => {
     log[1] = [gm.ok ? '' : 'bad', gm.ok ? 'Игровой режим Windows включён' : 'Игровой режим включить не получилось']; if (HW && gm.ok) HW.gamemode = 1;
     log.push(['wait', 'Чищу временные файлы…']); prepLog(log);
     const cl = await API.cleanRun(['temp', 'crash']);
-    log[2] = ['', `Временные файлы: освобождено ${fmtMB(cl.freed)}`];
+    log[2] = ['', `Временные файлы: освобождено ${fmtMB(cl.freed || 0)}`];
     log.push(['', 'Фоновые программы закрой на странице «Ускорение»: там видно, что они делают.']);
     prepLog(log); toast('ПК готов к игре');
   } catch (e) { log.push(['bad', 'Ошибка: ' + esc(e.message || e)]); prepLog(log); }
@@ -780,6 +822,77 @@ function renderSdr(r, appid) {
   const max = Math.max(60, ...ok.slice(0, 12).map((x) => x.ping));
   $('sdrRes').innerHTML = `<div class="card"><div>${tip}</div><div class="srvlist">${r.list.slice(0, 14).map((x) => `<div class="srv"><span>${esc(x.desc)}</span><div class="bar"><i class="${x.ping == null ? 'hot' : x.ping > 90 ? 'hot' : x.ping > 50 ? 'warm' : ''}" style="width:${x.ping == null ? 0 : Math.max(3, x.ping / max * 100)}%"></i></div><b>${x.ping == null ? 'нет ответа' : x.ping + ' мс' + (x.loss ? `, потери ${x.loss}%` : '')}</b></div>`).join('')}</div></div>`;
 }
+
+// ---------- скачки пинга ----------
+const BLOAT_STEPS = { 1: 'Пинг в покое… 10 с', 2: 'Пинг во время загрузки… 12 с', 3: 'Пинг во время отдачи… 12 с' };
+if (API.onBloatStep) API.onBloatStep((n) => { $('bloatInfo').textContent = BLOAT_STEPS[n] || ''; });
+$('bloatBtn').addEventListener('click', async () => {
+  if (!API.netBloat) { toast('Работает только в программе', true); return; }
+  const b = $('bloatBtn'); b.disabled = true; $('bloatRes').innerHTML = ''; $('bloatInfo').textContent = 'Смотрю, кто занимает интернет…';
+  const env = await API.netEnv().catch(() => ({ ok: false }));
+  const r = await API.netBloat().catch((e) => ({ ok: false, err: e.message }));
+  b.disabled = false; $('bloatInfo').textContent = '';
+  const v = [];
+  if (env.ok) {
+    if (env.wifi && !env.eth) v.push(['mid', 'Ты подключён по <b>Wi-Fi</b>. Он даёт скачки пинга и потери даже при хорошем сигнале. Кабель от роутера — самое надёжное бесплатное лечение лагов.']);
+    const busy = env.rxMbit >= 3 || env.txMbit >= 1;
+    if (env.hogs.length) v.push([busy ? 'bad' : 'mid', `Сейчас открыто то, что может качать в фоне: <b>${env.hogs.map(esc).join(', ')}</b>. Перед игрой поставь загрузки на паузу или закрой.`]);
+    if (busy) v.push(['bad', `Прямо сейчас этот ПК качает ${env.rxMbit} Мбит/с и отдаёт ${env.txMbit} Мбит/с. Если ты ничего не качаешь сам, загляни в Диспетчер задач → Производительность → Ethernet/Wi-Fi или в «Монитор ресурсов» → Сеть.`]);
+  }
+  if (!r.ok) { v.push(['bad', esc(r.err || 'Проверка не удалась')]); }
+  else {
+    const base = r.idle.avg, dd = r.down.recv ? r.down.avg - base : null, du = r.up.recv ? r.up.avg - base : null;
+    const worst = Math.max(dd ?? 0, du ?? 0);
+    const row = (name, x, sp) => `<div class="srv wide"><span>${name}</span><div class="bar"><i class="${x.avg - base > 100 ? 'hot' : x.avg - base > 30 ? 'warm' : ''}" style="width:${Math.min(100, Math.max(3, (x.avg || 0) / Math.max(100, r.down.max || 0, r.up.max || 0) * 100))}%"></i></div><b>${x.recv ? `${x.avg} мс, до ${x.max}${sp != null ? ` · ${sp} Мбит/с` : ''}` : 'нет ответа'}</b></div>`;
+    $('bloatRes').innerHTML = `<div class="card"><div class="srvlist">${row('В покое', r.idle)}${row('Загрузка', r.down, r.dSpeed)}${row('Отдача', r.up, r.uSpeed)}</div></div>`;
+    if (worst <= 30) v.unshift(['ok', `Под нагрузкой пинг вырастает всего на ${Math.round(worst)} мс. Роутер справляется: даже если кто-то качает, играть можно.`]);
+    else if (worst <= 100) v.unshift(['mid', `Под нагрузкой пинг вырастает на ${Math.round(worst)} мс. Когда в сети кто-то качает, в игре будут подлагивания.`]);
+    else v.unshift(['bad', `Под нагрузкой пинг вырастает на ${Math.round(worst)} мс. Любая загрузка в сети (у тебя или у семьи) превращает игру в слайд-шоу.`]);
+    if (worst > 30) v.push(['mid', 'Как лечить бесплатно: в настройках роутера найди <b>SQM</b>, <b>Smart Queue</b>, <b>QoS</b>, «Приоритет игр» или «Адаптивный QoS» и включи. Если такой функции нет, ограничь скорость загрузки в Steam и торрент-клиенте примерно до 80% от тарифа: пинг перестанет скакать.']);
+  }
+  $('bloatRes').innerHTML += '<div class="card" style="margin-top:10px"><b>Вердикт</b>' + v.map(([k, t]) => `<div class="verdict-${k}" style="margin-top:6px">${t}</div>`).join('') + '</div>';
+});
+
+// ---------- Cloudflare WARP ----------
+let WARP = null;
+async function warpRefresh() {
+  if (!API.warpStatus) { $('warpTag').textContent = 'только в Windows'; return; }
+  WARP = await API.warpStatus().catch(() => ({ installed: false }));
+  const tag = $('warpTag'); $('warpGet').hidden = !!WARP.installed; $('warpToggle').hidden = !WARP.installed || !!WARP.setup; $('warpTest').hidden = !WARP.installed || !!WARP.setup;
+  if (!WARP.installed) { tag.textContent = 'не установлен'; tag.className = 'tag'; $('warpHint').textContent = 'Скачай бесплатное приложение «1.1.1.1 + WARP» с официального сайта Cloudflare, установи, и здесь появится сравнение.'; return; }
+  if (WARP.setup) { tag.textContent = 'нужна настройка'; tag.className = 'tag cfg'; $('warpHint').textContent = 'Открой приложение Cloudflare WARP один раз и прими условия. Потом нажми сюда снова.'; return; }
+  tag.textContent = WARP.on ? 'включён' : 'выключен'; tag.className = 'tag' + (WARP.on ? ' ok' : '');
+  $('warpToggle').textContent = WARP.on ? 'Выключить' : 'Включить';
+  $('warpHint').textContent = WARP.on ? 'Весь интернет сейчас идёт через Cloudflare.' : 'Установлен. Сравни пинг, чтобы понять, есть ли смысл его включать.';
+}
+$('warpTag').addEventListener('click', warpRefresh);
+$('warpGet').addEventListener('click', () => API.openUrl && API.openUrl('https://one.one.one.one/'));
+$('warpToggle').addEventListener('click', async () => {
+  const b = $('warpToggle'); b.disabled = true; const want = !(WARP && WARP.on);
+  const r = await API.warpSet(want); b.disabled = false;
+  toast(r.ok ? (want ? 'WARP включён' : 'WARP выключен') : 'Не получилось. Проверь приложение Cloudflare WARP.', !r.ok); warpRefresh();
+});
+if (API.onWarpStep) API.onWarpStep((t) => { $('warpInfo').textContent = t; });
+$('warpTest').addEventListener('click', async () => {
+  const b = $('warpTest'); b.disabled = true; $('warpRes').innerHTML = '';
+  const r = await API.warpTest({ appid: segVal('sdrGame'), custom: $('warpCustom').value.trim() }).catch((e) => ({ ok: false, err: e.message }));
+  b.disabled = false; $('warpInfo').textContent = ''; warpRefresh();
+  if (!r.ok) { toast(r.err || (r.setup ? 'Сначала открой Cloudflare WARP и прими условия' : 'Не получилось'), true); return; }
+  const ok = r.list.filter((x) => x.off.recv && x.on.recv);
+  const cell = (x) => x.recv ? `${x.avg} мс${x.jitter > 5 ? `, скачки ${x.jitter}` : ''}${x.loss ? `, потери ${x.loss}%` : ''}` : 'нет ответа';
+  let verdict;
+  if (!ok.length) verdict = ['mid', 'Через WARP серверы не ответили на пинг, сравнить не вышло. Попробуй зайти в игру с WARP и посмотреть пинг в самой игре.'];
+  else {
+    const gain = ok.reduce((a, x) => a + (x.off.avg - x.on.avg), 0) / ok.length;
+    const lossBetter = ok.some((x) => x.off.loss > 1 && x.on.loss < x.off.loss);
+    if (gain >= 5 || lossBetter) verdict = ['ok', `С WARP пинг в среднем <b>на ${Math.round(Math.max(0, gain))} мс меньше</b>${lossBetter ? ' и меньше потерь' : ''}. Есть смысл включать его перед игрой.`];
+    else if (gain > -5) verdict = ['mid', 'Разница меньше 5 мс: маршрут провайдера и так нормальный. WARP включать незачем.'];
+    else verdict = ['bad', `С WARP пинг <b>на ${Math.round(-gain)} мс больше</b>. Не включай его для этой игры.`];
+  }
+  $('warpRes').innerHTML = `<div class="srvlist" style="margin-top:12px">${r.list.map((x) => `<div class="srv wide"><span>${esc(x.desc)}</span><span class="hint">без WARP: ${cell(x.off)}</span><b>с WARP: ${cell(x.on)}</b></div>`).join('')}</div>
+    <div class="verdict-${verdict[0]}" style="margin-top:10px">${verdict[1]}</div>
+    <div class="hint" style="margin-top:6px">Пинг меняется в течение дня, вечером провайдеры загружены сильнее, так что можно перепроверить в то время, когда обычно играешь. Если игра ругается на VPN, выключи WARP.</div>`;
+});
 
 // ---------- карточка ПК ----------
 $('cardBtn').addEventListener('click', async () => {

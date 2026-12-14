@@ -292,48 +292,186 @@ ipcMain.handle('proc:kill', async (_e, ids) => {
   return { ok: true, done, fail };
 });
 
-// ---------- очистка ----------
-function dirSize(d, depth = 0) {
-  let s = 0; if (depth > 12) return 0;
-  let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return 0; }
-  for (const e of ents) {
-    const p = path.join(d, e.name);
-    try { if (e.isDirectory()) s += dirSize(p, depth + 1); else s += fs.statSync(p).size; } catch {}
+// ---------- очистка диска ----------
+// Размеры считаются асинхронно, чтобы окно не зависало на больших кэшах браузеров.
+const fsp = fs.promises;
+async function sizeOf(p, depth = 0) {
+  if (depth > 16) return 0;
+  let st; try { st = await fsp.lstat(p); } catch { return 0; }
+  if (st.isSymbolicLink()) return 0; // не ходим по ссылкам и точкам соединения
+  if (!st.isDirectory()) return st.size;
+  let names = []; try { names = await fsp.readdir(p); } catch { return 0; }
+  let s = 0;
+  for (let i = 0; i < names.length; i += 64) {
+    const part = await Promise.all(names.slice(i, i + 64).map((n) => sizeOf(path.join(p, n), depth + 1)));
+    for (const x of part) s += x;
   }
   return s;
 }
-function cleanTargets() {
-  const L = process.env.LOCALAPPDATA || '', T = os.tmpdir();
+const sumSizes = async (dirs) => (await Promise.all(dirs.map((d) => sizeOf(d)))).reduce((a, b) => a + b, 0);
+const exists = (d) => { try { fs.accessSync(d); return true; } catch { return false; } };
+
+function runningExes() {
+  return new Promise((res) => execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }, (_e, out) => {
+    const set = new Set(); for (const m of String(out || '').matchAll(/^"([^"]+)"/gm)) set.add(m[1].toLowerCase()); res(set);
+  }));
+}
+// профили браузеров на движке Chromium: Default, Profile 1, Profile 2…
+function chromiumCaches(root) {
+  const out = []; let names = []; try { names = fs.readdirSync(root); } catch { return out; }
+  for (const n of names) {
+    if (n !== 'Default' && !/^Profile \d+$/.test(n) && n !== 'Guest Profile') continue;
+    for (const c of ['Cache', 'Code Cache', 'GPUCache']) out.push(path.join(root, n, c));
+  }
+  out.push(path.join(root, 'ShaderCache'), path.join(root, 'GrShaderCache'));
+  return out;
+}
+function firefoxCaches(L) {
+  const root = path.join(L, 'Mozilla', 'Firefox', 'Profiles'); let names = []; try { names = fs.readdirSync(root); } catch { return []; }
+  return names.flatMap((n) => [path.join(root, n, 'cache2'), path.join(root, n, 'startupCache')]);
+}
+let steamCache = null;
+async function steamDirs() {
+  if (steamCache) return steamCache;
+  let steam = (await regQuery('HKCU\\Software\\Valve\\Steam', 'SteamPath')) || (await regQuery('HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'));
+  if (steam) steam = steam.replace(/\//g, '\\');
+  if (!steam || !exists(steam)) steam = ['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam'].find(exists) || null;
+  const libs = new Set(steam ? [steam] : []);
+  if (steam) { try { parseVdfPaths(fs.readFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), 'utf8')).forEach((p) => libs.add(p)); } catch {} }
+  return (steamCache = { steam, libs: [...libs] });
+}
+let userSid = null;
+function getSid() {
+  if (userSid) return Promise.resolve(userSid);
+  return new Promise((res) => execFile('whoami', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 10000 }, (_e, out) => {
+    const m = String(out || '').match(/(S-1-[\d-]+)/); res((userSid = m ? m[1] : null));
+  }));
+}
+async function fixedDrives() {
+  const r = await ps(`Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{ id = $_.DeviceID; label = $_.VolumeName; size = [double]$_.Size; free = [double]$_.FreeSpace } } | ConvertTo-Json -Compress`);
+  try { return [].concat(JSON.parse(r.out || '[]')).filter((d) => d && d.size > 0); } catch { return []; }
+}
+
+// Цели для обычной очистки (без прав администратора). safe — отмечено по умолчанию.
+// procs — программы, которые держат эти файлы: если они открыты, часть файлов пропустится.
+async function cleanTargets() {
+  const L = process.env.LOCALAPPDATA || '', R = process.env.APPDATA || '', T = os.tmpdir();
+  const LL = path.join(L, '..', 'LocalLow');
+  const st = await steamDirs();
+  const sid = await getSid();
+  const drives = 'CDEFGHIJ'.split('').map((c) => c + ':\\').filter(exists);
+  const recycle = sid ? drives.map((d) => path.join(d, '$Recycle.Bin', sid)) : [];
   return [
-    { id: 'temp', name: 'Временные файлы Windows (%TEMP%)', dirs: [T], safe: true, why: 'Мусор от установщиков и программ. Удалять безопасно.' },
-    { id: 'dx', name: 'Кэш шейдеров DirectX', dirs: [path.join(L, 'D3DSCache')], safe: false, why: 'Удаляй только если после обновления драйвера стало больше фризов. Первые запуски игр после очистки будут подлагивать.' },
-    { id: 'nv', name: 'Кэш шейдеров NVIDIA', dirs: [path.join(L, 'NVIDIA', 'DXCache'), path.join(L, 'NVIDIA', 'GLCache'), path.join(L, '..', 'LocalLow', 'NVIDIA', 'PerDriverVersion', 'DXCache')], safe: false, why: 'То же самое: помогает, если кэш «сломался». Потом игры заново его соберут.' },
-    { id: 'amd', name: 'Кэш шейдеров AMD', dirs: [path.join(L, 'AMD', 'DxCache'), path.join(L, 'AMD', 'DxcCache'), path.join(L, 'AMD', 'VkCache'), path.join(L, 'AMD', 'GLCache')], safe: false, why: 'То же самое для видеокарт AMD.' },
-    { id: 'crash', name: 'Отчёты об ошибках и дампы', dirs: [path.join(L, 'CrashDumps'), path.join(L, 'Microsoft', 'Windows', 'WER', 'ReportArchive')], safe: true, why: 'Старые отчёты о вылетах. Удалять безопасно.' },
+    { id: 'temp', group: 'Windows', name: 'Временные файлы (%TEMP%)', dirs: [T], keepFresh: true, safe: true, why: 'Мусор от установщиков и программ. Файлы младше суток не трогаются.' },
+    { id: 'crash', group: 'Windows', name: 'Отчёты об ошибках и дампы', dirs: [path.join(L, 'CrashDumps'), path.join(L, 'Microsoft', 'Windows', 'WER', 'ReportArchive'), path.join(L, 'Microsoft', 'Windows', 'WER', 'ReportQueue')], safe: true, why: 'Старые отчёты о вылетах программ и игр.' },
+    { id: 'recycle', group: 'Windows', name: 'Корзина', dirs: recycle, special: 'recycle', safe: false, why: 'Файлы из корзины удалятся насовсем. Проверь, что там нет нужного.' },
+    { id: 'browsers', group: 'Программы', name: 'Кэш браузеров', procs: ['chrome.exe', 'msedge.exe', 'browser.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'firefox.exe'], safe: true,
+      dirs: [path.join(L, 'Google', 'Chrome', 'User Data'), path.join(L, 'Microsoft', 'Edge', 'User Data'), path.join(L, 'Yandex', 'YandexBrowser', 'User Data'), path.join(L, 'BraveSoftware', 'Brave-Browser', 'User Data'), path.join(L, 'Vivaldi', 'User Data')].flatMap(chromiumCaches)
+        .concat([path.join(L, 'Opera Software', 'Opera Stable', 'Cache'), path.join(L, 'Opera Software', 'Opera GX Stable', 'Cache'), path.join(R, 'Opera Software', 'Opera Stable', 'Default', 'Code Cache'), path.join(R, 'Opera Software', 'Opera GX Stable', 'Code Cache')], firefoxCaches(L)),
+      why: 'Chrome, Edge, Яндекс, Opera, Brave, Vivaldi, Firefox. Пароли, вкладки и входы на сайты не трогаются, сайты первый раз откроются чуть медленнее.' },
+    { id: 'discord', group: 'Программы', name: 'Кэш Discord', procs: ['discord.exe'], safe: true, dirs: ['discord', 'discordptb', 'discordcanary'].flatMap((d) => ['Cache', 'Code Cache', 'GPUCache'].map((c) => path.join(R, d, c))), why: 'Картинки и гифки из чатов. Discord скачает заново то, что понадобится.' },
+    { id: 'steamweb', group: 'Программы', name: 'Кэш и логи Steam', procs: ['steam.exe', 'steamwebhelper.exe'], safe: true, dirs: st.steam ? [path.join(st.steam, 'appcache', 'httpcache'), path.join(st.steam, 'logs'), path.join(st.steam, 'dumps'), path.join(L, 'Steam', 'htmlcache')] : [path.join(L, 'Steam', 'htmlcache')], why: 'Кэш магазина Steam, логи и дампы. Игры и сохранения не трогаются.' },
+    { id: 'dx', group: 'Кэш шейдеров', name: 'DirectX', dirs: [path.join(L, 'D3DSCache')], safe: false, why: 'Чистить, только если после обновления драйвера стало больше фризов. Первые запуски игр после очистки будут подлагивать, пока кэш собирается заново.' },
+    { id: 'nv', group: 'Кэш шейдеров', name: 'NVIDIA', dirs: [path.join(L, 'NVIDIA', 'DXCache'), path.join(L, 'NVIDIA', 'GLCache'), path.join(LL, 'NVIDIA', 'PerDriverVersion', 'DXCache')], safe: false, why: 'То же самое: помогает, если кэш «сломался». Потом игры заново его соберут.' },
+    { id: 'amd', group: 'Кэш шейдеров', name: 'AMD', dirs: [path.join(L, 'AMD', 'DxCache'), path.join(L, 'AMD', 'DxcCache'), path.join(L, 'AMD', 'VkCache'), path.join(L, 'AMD', 'GLCache')], safe: false, why: 'То же самое для видеокарт AMD.' },
+    { id: 'steamshader', group: 'Кэш шейдеров', name: 'Steam (по играм)', procs: ['steam.exe'], dirs: st.libs.map((l) => path.join(l, 'steamapps', 'shadercache')), safe: false, why: 'Шейдеры, которые Steam скачал для твоих игр. Может быть несколько гигабайт, но после очистки игры будут подлагивать, пока Steam не скачает их снова.' },
   ];
 }
-ipcMain.handle('clean:scan', async () => cleanTargets().map((t) => ({ ...t, size: t.dirs.filter((d) => fs.existsSync(d)).reduce((a, d) => a + dirSize(d), 0), exists: t.dirs.some((d) => fs.existsSync(d)) })));
-ipcMain.handle('clean:run', async (_e, ids) => {
-  let freed = 0, skipped = 0;
-  for (const t of cleanTargets().filter((x) => ids.includes(x.id))) {
-    for (const d of t.dirs) {
-      let ents = []; try { ents = fs.readdirSync(d); } catch { continue; }
-      const fresh = Date.now() - 24 * 3600 * 1000;
-      for (const n of ents) {
+// Цели, для которых нужны права администратора: всё чистится одним запросом Windows.
+function adminTargets() {
+  return [
+    { id: 'wu', name: 'Скачанные обновления Windows', safe: true, why: 'Установочные файлы уже установленных обновлений. Windows скачает заново, если понадобится.' },
+    { id: 'wintemp', name: 'Системная временная папка (Windows\\Temp)', safe: true, why: 'Временные файлы служб и установщиков. Файлы младше суток не трогаются.' },
+    { id: 'do', name: 'Кэш оптимизации доставки', safe: true, why: 'Копии обновлений, которые Windows раздаёт другим ПК. Удалять безопасно.' },
+    { id: 'hiber', name: 'Файл гибернации (hiberfil.sys)', safe: false, why: 'Размером почти с твою оперативку. Выключит гибернацию и быстрый запуск Windows: ПК будет включаться на пару секунд дольше. На ноутбуке лучше не трогать. Вернуть: powercfg /h on.' },
+  ];
+}
+let cleanBusy = false;
+ipcMain.handle('clean:scan', async () => {
+  if (process.platform !== 'win32') return { drives: [], list: [], admin: [] };
+  const [targets, run, drives] = await Promise.all([cleanTargets(), runningExes(), fixedDrives()]);
+  const list = await Promise.all(targets.map(async (t) => {
+    const dirs = t.dirs.filter(exists);
+    return { id: t.id, group: t.group, name: t.name, why: t.why, safe: t.safe, exists: dirs.length > 0, size: await sumSizes(dirs), busy: (t.procs || []).some((p) => run.has(p)) };
+  }));
+  const SR = process.env.SystemRoot || 'C:\\Windows', SD = process.env.SystemDrive || 'C:';
+  const known = { wu: await sizeOf(path.join(SR, 'SoftwareDistribution', 'Download')), wintemp: null, do: null, hiber: null };
+  const h = await ps(`$f = Get-Item -LiteralPath '${SD}\\hiberfil.sys' -Force; if ($f) { $f.Length } else { 0 }`);
+  known.hiber = Number(h.out) || 0;
+  const admin = adminTargets().filter((t) => t.id !== 'hiber' || known.hiber > 0).map((t) => ({ ...t, size: known[t.id] }));
+  return { drives, list, admin };
+});
+async function cleanDirs(t) {
+  const dirs = t.dirs.filter(exists);
+  const before = await sumSizes(dirs);
+  let skipped = 0;
+  if (t.special === 'recycle') {
+    await ps('Clear-RecycleBin -Force -ErrorAction SilentlyContinue', 120000);
+  } else {
+    const fresh = Date.now() - 24 * 3600 * 1000;
+    for (const d of dirs) {
+      let names = []; try { names = await fsp.readdir(d); } catch { continue; }
+      for (const n of names) {
         const p = path.join(d, n);
-        let sz = 0;
         try {
-          const st = fs.statSync(p);
           // свежие файлы во временной папке могут быть заняты установщиком, который работает прямо сейчас
-          if (t.id === 'temp' && st.mtimeMs > fresh) { skipped++; continue; }
-          sz = st.isDirectory() ? dirSize(p) : st.size;
-        } catch {}
-        try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 0 }); freed += sz; } catch { skipped++; }
+          if (t.keepFresh && (await fsp.lstat(p)).mtimeMs > fresh) { skipped++; continue; }
+          await fsp.rm(p, { recursive: true, force: true, maxRetries: 0 });
+        } catch { skipped++; }
       }
     }
   }
-  return { ok: true, freed, skipped };
+  // считаем по факту: сколько было минус сколько осталось (занятые файлы остаются)
+  return { freed: Math.max(0, before - (await sumSizes(dirs))), skipped };
+}
+ipcMain.handle('clean:run', async (_e, ids, adminIds) => {
+  if (cleanBusy) return { ok: false, err: 'Очистка уже идёт' };
+  cleanBusy = true;
+  let freed = 0, skipped = 0; const per = {};
+  try {
+    for (const t of (await cleanTargets()).filter((x) => [].concat(ids || []).includes(x.id))) {
+      const r = await cleanDirs(t); freed += r.freed; skipped += r.skipped; per[t.id] = r.freed;
+    }
+    const aIds = adminTargets().map((t) => t.id).filter((id) => [].concat(adminIds || []).includes(id));
+    let admin = null;
+    if (aIds.length) {
+      const out = path.join(app.getPath('userData'), `clean-${Date.now()}.json`);
+      const has = (id) => (aIds.includes(id) ? '$true' : '$false');
+      const a = await psAdmin(`$ErrorActionPreference = 'SilentlyContinue'
+function Sz($p) { if (Test-Path -LiteralPath $p) { [double]((Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) } else { [double]0 } }
+$res = @{}
+if (${has('wu')}) {
+  $d = Join-Path $env:SystemRoot 'SoftwareDistribution\\Download'; $b = Sz $d
+  $was = @(Get-Service wuauserv, bits | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+  Stop-Service wuauserv, bits -Force
+  Get-ChildItem -LiteralPath $d -Force | Remove-Item -Recurse -Force
+  foreach ($s in $was) { Start-Service $s }
+  $res.wu = [math]::Max(0, $b - (Sz $d))
+}
+if (${has('wintemp')}) {
+  $d = Join-Path $env:SystemRoot 'Temp'; $b = Sz $d; $cut = (Get-Date).AddDays(-1)
+  Get-ChildItem -LiteralPath $d -Force | Where-Object { $_.LastWriteTime -lt $cut } | Remove-Item -Recurse -Force
+  $res.wintemp = [math]::Max(0, $b - (Sz $d))
+}
+if (${has('do')}) {
+  $d = Join-Path $env:SystemRoot 'ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache'; $b = Sz $d
+  Delete-DeliveryOptimizationCache -Force
+  $res.do = [math]::Max(0, $b - (Sz $d))
+}
+if (${has('hiber')}) {
+  $f = Join-Path $env:SystemDrive 'hiberfil.sys'; $b = [double](Get-Item -LiteralPath $f -Force).Length
+  powercfg.exe /hibernate off | Out-Null
+  $res.hiber = if (Test-Path -LiteralPath $f) { 0 } else { $b }
+}
+$res | ConvertTo-Json -Compress | Set-Content -LiteralPath ${psq(out)} -Encoding UTF8`, true, 15 * 60000);
+      let r = {}; try { r = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^\uFEFF/, '')); fs.unlinkSync(out); } catch {}
+      for (const id of aIds) { const v = Number(r[id]) || 0; freed += v; per[id] = v; }
+      admin = { ok: a.ok, cancelled: a.cancelled };
+    }
+    return { ok: true, freed, skipped, per, admin };
+  } finally { cleanBusy = false; }
 });
+ipcMain.handle('clean:cleanmgr', () => { execFile('cleanmgr.exe', [], { windowsHide: false }, () => {}); return true; });
 
 // ---------- сеть ----------
 function pingHost(host, n = 20) {
@@ -625,6 +763,125 @@ ipcMain.handle('net:sdr', async (e, appid) => {
   return { ok: true, list: out.sort((a, b) => (a.ping == null) - (b.ping == null) || a.ping - b.ping) };
 });
 
+// =============== v1.6: скачки пинга под нагрузкой ===============
+// Пинг в покое, потом во время загрузки и отдачи (тестовые файлы speed.cloudflare.com).
+// Если пинг под нагрузкой сильно растёт, лаги в игре будут каждый раз, когда кто-то в сети что-то качает.
+const NET_HOGS = { 'qbittorrent.exe': 'qBittorrent', 'utorrent.exe': 'uTorrent', 'bittorrent.exe': 'BitTorrent', 'transmission-qt.exe': 'Transmission', 'tixati.exe': 'Tixati', 'biglybt.exe': 'BiglyBT',
+  'epicgameslauncher.exe': 'Epic Games', 'battle.net.exe': 'Battle.net', 'eadesktop.exe': 'EA App', 'upc.exe': 'Ubisoft Connect', 'galaxyclient.exe': 'GOG Galaxy',
+  'onedrive.exe': 'OneDrive', 'googledrivefs.exe': 'Google Диск', 'dropbox.exe': 'Dropbox', 'yandexdisk2.exe': 'Яндекс Диск', 'obs64.exe': 'OBS (стрим или запись)', 'mediaget.exe': 'MediaGet' };
+async function steamDownloading() {
+  const { libs } = await steamDirs(); const since = Date.now() - 3 * 60000;
+  for (const l of libs) {
+    const d = path.join(l, 'steamapps', 'downloading'); let names = []; try { names = await fsp.readdir(d); } catch { continue; }
+    for (const n of names) { try { if ((await fsp.stat(path.join(d, n))).mtimeMs > since) return true; } catch {} }
+  }
+  return false;
+}
+ipcMain.handle('net:env', async () => {
+  if (process.platform !== 'win32') return { ok: false };
+  const [r, run, steamDl] = await Promise.all([ps(`$a = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' })
+$s1 = @($a | Get-NetAdapterStatistics); Start-Sleep -Seconds 3; $s2 = @($a | Get-NetAdapterStatistics)
+$rx = 0; $tx = 0; foreach ($x in $s2) { $o = $s1 | Where-Object { $_.Name -eq $x.Name }; if ($o) { $rx += $x.ReceivedBytes - $o.ReceivedBytes; $tx += $x.SentBytes - $o.SentBytes } }
+$wifi = @($a | Where-Object { $_.PhysicalMediaType -match '802\\.11' -or $_.NdisPhysicalMedium -eq 9 }).Count -gt 0
+$eth = @($a | Where-Object { $_.PhysicalMediaType -match '802\\.3' }).Count -gt 0
+[pscustomobject]@{ rx = [double]$rx / 3; tx = [double]$tx / 3; wifi = $wifi; eth = $eth } | ConvertTo-Json -Compress`, 20000), runningExes(), steamDownloading()]);
+  let env = {}; try { env = JSON.parse(r.out); } catch {}
+  const hogs = Object.entries(NET_HOGS).filter(([exe]) => run.has(exe)).map(([, n]) => n);
+  if (steamDl) hogs.unshift('Steam (идёт загрузка игры или обновления)');
+  return { ok: true, rxMbit: Math.round((env.rx || 0) * 8 / 1e5) / 10, txMbit: Math.round((env.tx || 0) * 8 / 1e5) / 10, wifi: !!env.wifi, eth: !!env.eth, hogs };
+});
+// нагружаем канал несколькими потоками на sec секунд, возвращаем Мбит/с
+async function loadLink(kind, sec) {
+  const ac = new AbortController(); const end = Date.now() + sec * 1000; let bytes = 0;
+  const timer = setTimeout(() => ac.abort(), sec * 1000 + 500);
+  const chunk = Buffer.alloc(4 * 1024 * 1024, 7);
+  const worker = async () => {
+    while (Date.now() < end) {
+      try {
+        if (kind === 'down') {
+          const r = await net.fetch('https://speed.cloudflare.com/__down?bytes=100000000', { signal: ac.signal, headers: { 'User-Agent': 'FPS-Optimizer' } });
+          const rd = r.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; bytes += value.length; if (Date.now() > end) { ac.abort(); break; } }
+        } else {
+          await net.fetch('https://speed.cloudflare.com/__up', { method: 'POST', body: chunk, signal: ac.signal, headers: { 'User-Agent': 'FPS-Optimizer', 'Content-Type': 'application/octet-stream' } });
+          bytes += chunk.length;
+        }
+      } catch { if (Date.now() < end && !ac.signal.aborted) await new Promise((r) => setTimeout(r, 300)); else break; }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]); clearTimeout(timer);
+  return Math.round(bytes * 8 / sec / 1e5) / 10;
+}
+let bloatBusy = false;
+ipcMain.handle('net:bloat', async (e) => {
+  if (bloatBusy) return { ok: false, err: 'Проверка уже идёт' }; bloatBusy = true;
+  const step = (n) => { if (!e.sender.isDestroyed()) e.sender.send('net:bloatstep', n); };
+  try {
+    step(1); const idle = await pingHost('1.1.1.1', 10);
+    if (!idle.recv) return { ok: false, err: 'Нет ответа от 1.1.1.1. Проверь подключение к интернету.' };
+    step(2); const [down, dSpeed] = await Promise.all([pingHost('1.1.1.1', 12), loadLink('down', 12)]);
+    step(3); const [up, uSpeed] = await Promise.all([pingHost('1.1.1.1', 12), loadLink('up', 12)]);
+    return { ok: true, idle, down, up, dSpeed, uSpeed };
+  } finally { bloatBusy = false; }
+});
+
+// =============== v1.6: Cloudflare WARP ===============
+// Бесплатный VPN от Cloudflare. Иногда его маршрут до игрового сервера короче, чем у провайдера, иногда длиннее.
+// Поэтому программа ничего не включает вслепую: сначала замер с WARP и без.
+const WARP_CLI = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Cloudflare', 'Cloudflare WARP', 'warp-cli.exe');
+function warpCmd(...args) {
+  return new Promise((res) => execFile(WARP_CLI, args, { windowsHide: true, timeout: 20000 }, (err, out, errOut) => res(String(out || '') + String(errOut || ''))));
+}
+async function warpStatus() {
+  if (process.platform !== 'win32' || !exists(WARP_CLI)) return { installed: false };
+  const t = await warpCmd('status');
+  if (/registration missing|register|terms of service|accept/i.test(t) && !/\bconnected\b/i.test(t)) return { installed: true, setup: true };
+  const on = /\bConnected\b/.test(t) && !/Disconnected/.test(t);
+  return { installed: true, on, connecting: /Connecting/i.test(t), raw: t.trim().slice(0, 200) };
+}
+async function warpSet(on) {
+  await warpCmd(on ? 'connect' : 'disconnect');
+  for (let i = 0; i < 20; i++) { const s = await warpStatus(); if (!s.connecting && s.on === on) return true; await new Promise((r) => setTimeout(r, 750)); }
+  return false;
+}
+ipcMain.handle('warp:status', () => warpStatus());
+ipcMain.handle('warp:set', async (_e, on) => { const s = await warpStatus(); if (!s.installed || s.setup) return { ok: false, ...s }; return { ok: await warpSet(!!on) }; });
+let warpBusy = false;
+ipcMain.handle('warp:test', async (e, { appid, custom }) => {
+  const st = await warpStatus();
+  if (!st.installed || st.setup) return { ok: false, ...st };
+  if (warpBusy) return { ok: false, err: 'Проверка уже идёт' }; warpBusy = true;
+  const step = (t) => { if (!e.sender.isDestroyed()) e.sender.send('warp:step', t); };
+  const was = !!st.on;
+  try {
+    let hosts = [];
+    const ip = String(custom || '').trim();
+    if (ip) { if (!/^[\w.\-]+$/.test(ip)) return { ok: false, err: 'Неверный адрес' }; hosts = [{ desc: 'Твой адрес', ip }]; }
+    else {
+      if (!/^\d+$/.test(String(appid))) return { ok: false, err: 'Неверная игра' };
+      step('Получаю список серверов у Steam…');
+      let cfg; try { const r = await net.fetch(`https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=${appid}`, { headers: { 'User-Agent': 'FPS-Optimizer' } }); cfg = await r.json(); } catch { return { ok: false, err: 'Нет связи со Steam' }; }
+      const pops = Object.entries((cfg && cfg.pops) || {}).filter(([, p]) => p && Array.isArray(p.relays) && p.relays.length && p.relays[0].ipv4)
+        .map(([id, p]) => ({ desc: String(p.desc || id), ip: String(p.relays[0].ipv4) })).filter((p) => /^\d+\.\d+\.\d+\.\d+$/.test(p.ip));
+      if (was) { step('Выключаю WARP для замера…'); await warpSet(false); }
+      step('Ищу ближайшие серверы…');
+      const quick = []; for (let i = 0; i < pops.length; i += 12) quick.push(...(await Promise.all(pops.slice(i, i + 12).map((p) => pingHost(p.ip, 3).then((r) => ({ ...p, ping: r.avg }))))));
+      hosts = quick.filter((p) => p.ping != null).sort((a, b) => a.ping - b.ping).slice(0, 3);
+      if (!hosts.length) return { ok: false, err: 'Серверы игры не отвечают на пинг' };
+    }
+    const measure = () => Promise.all(hosts.map((h) => pingHost(h.ip, 15)));
+    if (await warpStatus().then((s) => s.on)) await warpSet(false);
+    step('Замер без WARP… 15 секунд'); const off = await measure();
+    step('Включаю WARP…'); if (!(await warpSet(true))) return { ok: false, err: 'WARP не подключился. Открой Cloudflare WARP и проверь, что он работает.' };
+    await new Promise((r) => setTimeout(r, 1500));
+    step('Замер с WARP… 15 секунд'); const on = await measure();
+    return { ok: true, list: hosts.map((h, i) => ({ desc: h.desc, ip: h.ip, off: off[i], on: on[i] })) };
+  } finally {
+    // возвращаем WARP в то состояние, в котором он был до проверки
+    try { const s = await warpStatus(); if (s.installed && !s.setup && !!s.on !== was) await warpSet(was); } catch {}
+    warpBusy = false;
+  }
+});
+
 // =============== v1.3: карточка ПК ===============
 const { nativeImage } = require('electron');
 ipcMain.handle('card:save', async (_e, dataUrl) => {
@@ -696,9 +953,9 @@ ipcMain.handle('as:scan', async () => {
   try { return { ok: true, list: [].concat(JSON.parse(r.out || '[]')).filter(Boolean) }; } catch (e) { return { ok: false, err: 'Не удалось прочитать автозагрузку' }; }
 });
 // запуск PowerShell с правами администратора (Windows спросит разрешение)
-async function psAdmin(script, wait = true) {
+async function psAdmin(script, wait = true, timeout = 120000) {
   const f = psFile(script, '$ErrorActionPreference="Stop";\r\n');
-  const r = await ps(`try { $p = Start-Process powershell.exe -ArgumentList ${psq(`-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${f}"`)} -Verb RunAs -WindowStyle Hidden -PassThru${wait ? ' -Wait' : ''} -ErrorAction Stop; 'EXIT ' + $p.ExitCode } catch { 'CANCEL' }`, wait ? 120000 : 30000);
+  const r = await ps(`try { $p = Start-Process powershell.exe -ArgumentList ${psq(`-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${f}"`)} -Verb RunAs -WindowStyle Hidden -PassThru${wait ? ' -Wait' : ''} -ErrorAction Stop; 'EXIT ' + $p.ExitCode } catch { 'CANCEL' }`, wait ? timeout : 30000);
   if (wait) { try { fs.unlinkSync(f); } catch {} }
   return { ok: wait ? /^EXIT 0/.test(r.out) : /^EXIT/.test(r.out), cancelled: r.out.startsWith('CANCEL'), file: f };
 }

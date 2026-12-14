@@ -246,3 +246,13 @@ details summary{cursor:pointer;list-style:none}
 .ovgrid .checks li{display:block;color:var(--fog);padding-left:0}
 .ovgrid .checks li::before{display:none}
 @media (max-width:1100px){.ovgrid{grid-template-columns:1fr}}
+
+/* ---------- очистка диска ---------- */
+.drives{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:12px}
+.drive{background:var(--asphalt);border:1px solid var(--seam);border-radius:var(--r-m);padding:12px 14px}
+.drive .bar{margin:8px 0 6px}
+.drive.low{border-color:#5c4620}
+.cgroup{margin:16px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--fog)}
+.cgroup+.plist{margin-top:6px;max-height:none}
+.pitem .busy{color:var(--amber)}
+.srv.wide{grid-template-columns:200px 1fr 240px}
