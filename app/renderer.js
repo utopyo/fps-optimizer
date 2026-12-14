@@ -91,7 +91,7 @@ function nav(v) {
   document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === v || (v === 'game' && b.dataset.nav === 'games')));
   $('modeBar').classList.toggle('on', v === 'games' || v === 'game');
-  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') loadProcs(); if (v === 'clean' && !cleanLoaded) scanClean(); if (v === 'net' && !WARP) warpRefresh();
+  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') loadProcs(); if (v === 'clean' && !cleanLoaded) scanClean(); if (v === 'net') { if (!WARP) warpRefresh(); vpnRefresh(); }
   if (v === 'home') renderHome();
   if (v === 'bench') renderBenchHist();
   if (v === 'ov') ovRefresh();
@@ -892,6 +892,76 @@ $('warpTest').addEventListener('click', async () => {
   $('warpRes').innerHTML = `<div class="srvlist" style="margin-top:12px">${r.list.map((x) => `<div class="srv wide"><span>${esc(x.desc)}</span><span class="hint">без WARP: ${cell(x.off)}</span><b>с WARP: ${cell(x.on)}</b></div>`).join('')}</div>
     <div class="verdict-${verdict[0]}" style="margin-top:10px">${verdict[1]}</div>
     <div class="hint" style="margin-top:6px">Пинг меняется в течение дня, вечером провайдеры загружены сильнее, так что можно перепроверить в то время, когда обычно играешь. Если игра ругается на VPN, выключи WARP.</div>`;
+});
+
+// ---------- Proton VPN и другие VPN ----------
+let VPN = null; const VPNC = { hosts: null, rows: [] };
+const countryRu = (cc) => { try { return cc ? new Intl.DisplayNames(['ru'], { type: 'region' }).of(cc) : null; } catch { return cc; } };
+async function vpnRefresh() {
+  if (!API.vpnState) { $('vpnTag').textContent = 'только в Windows'; return VPN; }
+  VPN = await API.vpnState().catch(() => ({ ok: false }));
+  const tag = $('vpnTag'); const where = countryRu(VPN.loc);
+  if (!VPN.ok) { tag.textContent = 'не удалось проверить'; tag.className = 'tag'; return VPN; }
+  if (VPN.on) { tag.textContent = `${VPN.name} включён`; tag.className = 'tag ok'; $('vpnHint').textContent = where ? `Выход в интернет через: ${where}` : 'VPN подключён'; }
+  else { tag.textContent = 'VPN выключен'; tag.className = 'tag'; $('vpnHint').textContent = VPN.protonRunning ? 'Proton VPN открыт, но не подключён.' : 'Сейчас интернет идёт напрямую.'; }
+  return VPN;
+}
+const vpnStat = (res) => {
+  const ok = res.filter((r) => r.recv > 0);
+  return { avg: ok.length ? Math.round(ok.reduce((a, r) => a + r.avg, 0) / ok.length) : null, jit: ok.length ? Math.max(...ok.map((r) => r.jitter)) : null, loss: Math.max(0, ...res.map((r) => r.loss)) };
+};
+function vpnRender() {
+  if (!VPNC.rows.length) { $('vpnRes').innerHTML = ''; return; }
+  const base = vpnStat(VPNC.rows[0].res);
+  const rows = VPNC.rows.map((r) => ({ ...r, st: vpnStat(r.res) }));
+  const max = Math.max(60, ...rows.map((r) => r.st.avg || 0));
+  const line = (r, i) => {
+    const d = i && base.avg != null && r.st.avg != null ? r.st.avg - base.avg : null;
+    const dTxt = d == null ? '' : d <= -3 ? ` <span class="verdict-ok">${d} мс</span>` : d >= 3 ? ` <span class="verdict-bad">+${d} мс</span>` : ' <span class="hint">±0</span>';
+    return `<div class="srv wide"><span>${esc(r.label)}</span><div class="bar"><i class="${r.st.avg == null ? 'hot' : r.st.avg > 90 ? 'hot' : r.st.avg > 50 ? 'warm' : ''}" style="width:${r.st.avg == null ? 0 : Math.max(3, r.st.avg / max * 100)}%"></i></div>
+      <b>${r.st.avg == null ? 'нет ответа' : `${r.st.avg} мс${dTxt}${r.st.jit > 5 ? `, скачки ${r.st.jit}` : ''}${r.st.loss ? `, потери ${r.st.loss}%` : ''}`}</b></div>`;
+  };
+  let verdict = '';
+  const vp = rows.slice(1).filter((r) => r.st.avg != null);
+  if (vp.length && base.avg != null) {
+    const best = vp.reduce((a, b) => (b.st.avg + b.st.loss * 5 < a.st.avg + a.st.loss * 5 ? b : a));
+    const gain = base.avg - best.st.avg;
+    verdict = gain >= 5 || (base.loss > 1 && best.st.loss < base.loss)
+      ? `<div class="verdict-ok" style="margin-top:10px">Лучший вариант — <b>${esc(best.label)}</b>: пинг на ${Math.max(0, gain)} мс меньше, чем без VPN. Подключайся к этой стране перед игрой.</div>`
+      : `<div class="verdict-mid" style="margin-top:10px">Ни один сервер VPN не дал заметного выигрыша (больше 5 мс). Для этой игры лучше играть без VPN. Можно попробовать другие страны в Proton.</div>`;
+  } else if (rows.length > 1) verdict = '<div class="verdict-mid" style="margin-top:10px">Через VPN серверы игры не ответили на пинг. Попробуй другой сервер или проверь пинг прямо в игре.</div>';
+  $('vpnRes').innerHTML = `<div class="hint" style="margin-top:12px">Средний пинг до серверов: ${VPNC.hosts.map((h) => esc(h.desc)).join(', ')}</div><div class="srvlist">${rows.map(line).join('')}</div>${verdict}`;
+}
+$('vpnRefresh').addEventListener('click', vpnRefresh);
+if (API.onVpnStep) API.onVpnStep((t) => { $('vpnInfo').textContent = t; });
+$('vpnStart').addEventListener('click', async () => {
+  const st = await vpnRefresh(); if (!st || !st.ok) { toast('Не получилось проверить подключение', true); return; }
+  if (st.on) { toast('Сначала отключи VPN: первый замер — без него', true); return; }
+  const b = $('vpnStart'); b.disabled = true; $('vpnRound').disabled = true;
+  const h = await API.vpnHosts({ appid: segVal('sdrGame'), custom: $('vpnCustom').value.trim() }).catch((e) => ({ ok: false, err: e.message }));
+  if (!h.ok) { b.disabled = false; $('vpnInfo').textContent = ''; toast(h.err || 'Не получилось', true); return; }
+  $('vpnInfo').textContent = 'Замер без VPN… 15 секунд';
+  const m = await API.vpnMeasure(h.hosts).catch((e) => ({ ok: false, err: e.message }));
+  b.disabled = false;
+  if (!m.ok) { $('vpnInfo').textContent = ''; toast(m.err || 'Не получилось', true); return; }
+  VPNC.hosts = h.hosts; VPNC.rows = [{ label: 'Без VPN', res: m.res }];
+  $('vpnRound').disabled = false; b.textContent = 'Начать заново';
+  $('vpnInfo').textContent = 'Теперь подключи в Proton сервер (например, Германию) и нажми «Замерить с VPN». Повтори для нескольких стран.';
+  vpnRender();
+});
+$('vpnRound').addEventListener('click', async () => {
+  if (!VPNC.hosts) return;
+  const st = await vpnRefresh();
+  if (!st || !st.on) { toast('VPN не подключён. Подключи сервер в Proton и нажми ещё раз.', true); return; }
+  const b = $('vpnRound'); b.disabled = true; $('vpnInfo').textContent = 'Замер с VPN… 15 секунд';
+  const m = await API.vpnMeasure(VPNC.hosts).catch((e) => ({ ok: false, err: e.message }));
+  b.disabled = false;
+  if (!m.ok) { $('vpnInfo').textContent = ''; toast(m.err || 'Не получилось', true); return; }
+  const where = countryRu(st.loc);
+  const n = VPNC.rows.filter((r) => r.label.startsWith(`${st.name}${where ? ' · ' + where : ''}`)).length;
+  VPNC.rows.push({ label: `${st.name}${where ? ' · ' + where : ''}${n ? ` (${n + 1})` : ''}`, res: m.res });
+  $('vpnInfo').textContent = 'Готово. Можно подключить другую страну и замерить ещё раз.';
+  vpnRender();
 });
 
 // ---------- карточка ПК ----------

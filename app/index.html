@@ -330,6 +330,20 @@
         <div class="row gap" style="margin-top:10px"><input id="warpCustom" class="search" placeholder="Или IP сервера другой игры"><span class="hint" id="warpInfo"></span></div>
         <div id="warpRes"></div>
       </div>
+
+      <h2 style="margin-top:28px">Proton VPN и другие VPN</h2>
+      <p class="hint">Если у тебя есть Proton VPN (или другой VPN, где можно выбрать сервер), здесь можно найти сервер, через который до игры ближе всего. Сначала замер без VPN, потом подключаешь в Proton сервер, жмёшь «Замерить с VPN», и так для нескольких стран. Программа сама видит, что VPN включён, и через какую страну ты выходишь. Серверы игры берутся ближайшие для игры, выбранной выше в «Лучшем сервере».</p>
+      <div class="card" style="margin-top:12px">
+        <div class="row between"><div><b>VPN</b> <span class="tag" id="vpnTag">проверяю…</span><div class="hint" id="vpnHint"></div></div>
+          <div class="row gap"><button class="btn ghost small" id="vpnRefresh">Обновить</button><button class="btn ghost small" id="vpnStart">Начать сравнение</button><button class="btn small" id="vpnRound" disabled>Замерить с VPN</button></div></div>
+        <div class="row gap" style="margin-top:10px"><input id="vpnCustom" class="search" placeholder="Или IP сервера другой игры"><span class="hint" id="vpnInfo"></span></div>
+        <div id="vpnRes"></div>
+        <ul class="tips" style="margin-top:12px">
+          <li>В Proton выбирай сервер <b>рядом с игровым сервером</b>, а не рядом с собой: для европейских серверов попробуй Германию, Нидерланды, Австрию, Польшу.</li>
+          <li>В настройках Proton поставь протокол <b>WireGuard</b>: задержка у него обычно меньше.</li>
+          <li>Если в Proton есть <b>раздельное туннелирование</b>, пусти через VPN только игру. Тогда браузер и загрузки не будут забивать туннель.</li>
+        </ul>
+      </div>
       <ul class="tips" style="margin-top:14px">
         <li>Подключайся <b>кабелем</b>, а не по Wi-Fi. Wi-Fi даёт скачки пинга (джиттер) и потери пакетов.</li>
         <li>Закрой торренты, загрузки в Steam и Epic, обновления Windows и видео на других устройствах.</li>

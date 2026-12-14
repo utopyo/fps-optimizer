@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   cleanScan: call('clean:scan'), cleanRun: call('clean:run'), cleanMgr: call('clean:cleanmgr'),
   ping: call('net:ping'), flushDns: call('net:flushdns'),
   netEnv: call('net:env'), netBloat: call('net:bloat'), onBloatStep: (cb) => ipcRenderer.on('net:bloatstep', (_e, n) => cb(n)),
+  vpnState: call('vpn:state'), vpnHosts: call('vpn:hosts'), vpnMeasure: call('vpn:measure'), onVpnStep: (cb) => ipcRenderer.on('vpn:step', (_e, t) => cb(t)),
   warpStatus: call('warp:status'), warpSet: call('warp:set'), warpTest: call('warp:test'), onWarpStep: (cb) => ipcRenderer.on('warp:step', (_e, t) => cb(t)),
   updCheck: call('upd:check'), updInstall: call('upd:install'), updVersion: call('upd:version'), updPage: call('upd:page'), updBootInfo: call('upd:bootinfo'), onUpdProgress: (cb) => ipcRenderer.on('upd:progress', (_e, p) => cb(p)),
   benchPrepare: call('bench:prepare'), benchStart: call('bench:start'), benchCancel: call('bench:cancel'),

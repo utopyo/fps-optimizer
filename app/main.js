@@ -824,6 +824,52 @@ ipcMain.handle('net:bloat', async (e) => {
   } finally { bloatBusy = false; }
 });
 
+// ближайшие серверы игры Valve (или свой адрес): по ним и сравниваем маршруты
+async function nearestHosts(appid, custom, step = () => {}) {
+  const ip = String(custom || '').trim();
+  if (ip) { if (!/^[\w.\-]+$/.test(ip)) return { ok: false, err: 'Неверный адрес' }; return { ok: true, hosts: [{ desc: 'Твой адрес', ip }] }; }
+  if (!/^\d+$/.test(String(appid))) return { ok: false, err: 'Неверная игра' };
+  step('Получаю список серверов у Steam…');
+  let cfg; try { const r = await net.fetch(`https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=${appid}`, { headers: { 'User-Agent': 'FPS-Optimizer' } }); cfg = await r.json(); } catch { return { ok: false, err: 'Нет связи со Steam' }; }
+  const pops = Object.entries((cfg && cfg.pops) || {}).filter(([, p]) => p && Array.isArray(p.relays) && p.relays.length && p.relays[0].ipv4)
+    .map(([id, p]) => ({ desc: String(p.desc || id), ip: String(p.relays[0].ipv4) })).filter((p) => /^\d+\.\d+\.\d+\.\d+$/.test(p.ip));
+  step('Ищу ближайшие серверы…');
+  const quick = []; for (let i = 0; i < pops.length; i += 12) quick.push(...(await Promise.all(pops.slice(i, i + 12).map((p) => pingHost(p.ip, 3).then((r) => ({ ...p, ping: r.avg }))))));
+  const hosts = quick.filter((p) => p.ping != null).sort((a, b) => a.ping - b.ping).slice(0, 3).map(({ desc, ip }) => ({ desc, ip }));
+  return hosts.length ? { ok: true, hosts } : { ok: false, err: 'Серверы игры не отвечают на пинг' };
+}
+
+// =============== v1.6: сравнение VPN (Proton и любой другой) ===============
+// У Proton VPN для Windows нет командной строки, поэтому серверы переключаешь сам в Proton,
+// а программа видит, что VPN подключён, узнаёт страну выхода и меряет пинг до одних и тех же серверов игры.
+const VPN_RE = /proton|wireguard|wintun|tap-windows|openvpn|cloudflare warp|windscribe|nordlynx|nordvpn|expressvpn|surfshark|mullvad|hotspot shield|outline|amnezia|v2ray|hiddify|\btun\b/i;
+ipcMain.handle('vpn:state', async () => {
+  if (process.platform !== 'win32') return { ok: false };
+  const [r, run] = await Promise.all([ps(`Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { [pscustomobject]@{ name = $_.Name; desc = $_.InterfaceDescription; hw = [bool]$_.HardwareInterface } } | ConvertTo-Json -Compress`), runningExes()]);
+  let ad = []; try { ad = [].concat(JSON.parse(r.out || '[]')).filter(Boolean); } catch {}
+  const vpn = ad.filter((a) => !a.hw && VPN_RE.test(`${a.name} ${a.desc}`));
+  const proton = [...run].some((n) => n.startsWith('protonvpn'));
+  let loc = null, colo = null;
+  try {
+    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 5000);
+    const txt = await (await net.fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: ac.signal, cache: 'no-store' })).text(); clearTimeout(t);
+    loc = (txt.match(/^loc=(\w+)/m) || [])[1] || null; colo = (txt.match(/^colo=(\w+)/m) || [])[1] || null;
+  } catch {}
+  const isProton = vpn.some((a) => /proton/i.test(`${a.name} ${a.desc}`)) || (proton && vpn.length > 0);
+  return { ok: true, on: vpn.length > 0, name: vpn.length ? (isProton ? 'Proton VPN' : vpn[0].desc || vpn[0].name) : null, protonRunning: proton, loc, colo };
+});
+ipcMain.handle('vpn:hosts', async (e, { appid, custom }) => nearestHosts(appid, custom, (t) => { if (!e.sender.isDestroyed()) e.sender.send('vpn:step', t); }));
+let vpnBusy = false;
+ipcMain.handle('vpn:measure', async (_e, hosts) => {
+  if (vpnBusy) return { ok: false, err: 'Замер уже идёт' }; vpnBusy = true;
+  try {
+    const list = [].concat(hosts || []).slice(0, 3).filter((h) => h && /^[\w.\-]+$/.test(String(h.ip)));
+    if (!list.length) return { ok: false, err: 'Нет серверов для замера' };
+    const res = await Promise.all(list.map((h) => pingHost(String(h.ip), 15)));
+    return { ok: true, res };
+  } finally { vpnBusy = false; }
+});
+
 // =============== v1.6: Cloudflare WARP ===============
 // Бесплатный VPN от Cloudflare. Иногда его маршрут до игрового сервера короче, чем у провайдера, иногда длиннее.
 // Поэтому программа ничего не включает вслепую: сначала замер с WARP и без.
@@ -853,21 +899,10 @@ ipcMain.handle('warp:test', async (e, { appid, custom }) => {
   const step = (t) => { if (!e.sender.isDestroyed()) e.sender.send('warp:step', t); };
   const was = !!st.on;
   try {
-    let hosts = [];
-    const ip = String(custom || '').trim();
-    if (ip) { if (!/^[\w.\-]+$/.test(ip)) return { ok: false, err: 'Неверный адрес' }; hosts = [{ desc: 'Твой адрес', ip }]; }
-    else {
-      if (!/^\d+$/.test(String(appid))) return { ok: false, err: 'Неверная игра' };
-      step('Получаю список серверов у Steam…');
-      let cfg; try { const r = await net.fetch(`https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=${appid}`, { headers: { 'User-Agent': 'FPS-Optimizer' } }); cfg = await r.json(); } catch { return { ok: false, err: 'Нет связи со Steam' }; }
-      const pops = Object.entries((cfg && cfg.pops) || {}).filter(([, p]) => p && Array.isArray(p.relays) && p.relays.length && p.relays[0].ipv4)
-        .map(([id, p]) => ({ desc: String(p.desc || id), ip: String(p.relays[0].ipv4) })).filter((p) => /^\d+\.\d+\.\d+\.\d+$/.test(p.ip));
-      if (was) { step('Выключаю WARP для замера…'); await warpSet(false); }
-      step('Ищу ближайшие серверы…');
-      const quick = []; for (let i = 0; i < pops.length; i += 12) quick.push(...(await Promise.all(pops.slice(i, i + 12).map((p) => pingHost(p.ip, 3).then((r) => ({ ...p, ping: r.avg }))))));
-      hosts = quick.filter((p) => p.ping != null).sort((a, b) => a.ping - b.ping).slice(0, 3);
-      if (!hosts.length) return { ok: false, err: 'Серверы игры не отвечают на пинг' };
-    }
+    if (was) { step('Выключаю WARP для замера…'); await warpSet(false); }
+    const nh = await nearestHosts(appid, custom, step);
+    if (!nh.ok) return nh;
+    const hosts = nh.hosts;
     const measure = () => Promise.all(hosts.map((h) => pingHost(h.ip, 15)));
     if (await warpStatus().then((s) => s.on)) await warpSet(false);
     step('Замер без WARP… 15 секунд'); const off = await measure();
