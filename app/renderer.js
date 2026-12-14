@@ -91,7 +91,7 @@ function nav(v) {
   document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === v || (v === 'game' && b.dataset.nav === 'games')));
   $('modeBar').classList.toggle('on', v === 'games' || v === 'game');
-  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') loadProcs(); if (v === 'clean' && !cleanLoaded) scanClean(); if (v === 'net') { if (!WARP) warpRefresh(); vpnRefresh(); }
+  if (v === 'pc') renderPc(); if (v === 'win') { renderWin(); renderTweaks(); loadTw2(); } if (v === 'games') renderGames(); if (v === 'boost') loadProcs(); if (v === 'clean' && !cleanLoaded) scanClean(); if (v === 'route') { warpRefresh(); vpnRefresh(); }
   if (v === 'home') renderHome();
   if (v === 'bench') renderBenchHist();
   if (v === 'ov') ovRefresh();
@@ -725,7 +725,7 @@ renderHome();
 
 // =============== v1.3 ===============
 const segVal = (id) => { const b = document.querySelector('#' + id + ' button.on'); return b ? b.dataset.v : null; };
-document.querySelectorAll('#benchLen, #benchDelay, #sdrGame, #asFilter, #ovPos, #ovScale').forEach((seg) => seg.addEventListener('click', (e) => {
+document.querySelectorAll('#benchLen, #benchDelay, #sdrGame, #routeGame, #asFilter, #ovPos, #ovScale').forEach((seg) => seg.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   if (seg.id === 'asFilter') renderAs();
@@ -875,7 +875,7 @@ $('warpToggle').addEventListener('click', async () => {
 if (API.onWarpStep) API.onWarpStep((t) => { $('warpInfo').textContent = t; });
 $('warpTest').addEventListener('click', async () => {
   const b = $('warpTest'); b.disabled = true; $('warpRes').innerHTML = '';
-  const r = await API.warpTest({ appid: segVal('sdrGame'), custom: $('warpCustom').value.trim() }).catch((e) => ({ ok: false, err: e.message }));
+  const r = await API.warpTest({ appid: segVal('routeGame'), custom: $('warpCustom').value.trim() }).catch((e) => ({ ok: false, err: e.message }));
   b.disabled = false; $('warpInfo').textContent = ''; warpRefresh();
   if (!r.ok) { toast(r.err || (r.setup ? 'Сначала открой Cloudflare WARP и прими условия' : 'Не получилось'), true); return; }
   const ok = r.list.filter((x) => x.off.recv && x.on.recv);
@@ -938,7 +938,7 @@ $('vpnStart').addEventListener('click', async () => {
   const st = await vpnRefresh(); if (!st || !st.ok) { toast('Не получилось проверить подключение', true); return; }
   if (st.on) { toast('Сначала отключи VPN: первый замер — без него', true); return; }
   const b = $('vpnStart'); b.disabled = true; $('vpnRound').disabled = true;
-  const h = await API.vpnHosts({ appid: segVal('sdrGame'), custom: $('vpnCustom').value.trim() }).catch((e) => ({ ok: false, err: e.message }));
+  const h = await API.vpnHosts({ appid: segVal('routeGame'), custom: $('vpnCustom').value.trim() }).catch((e) => ({ ok: false, err: e.message }));
   if (!h.ok) { b.disabled = false; $('vpnInfo').textContent = ''; toast(h.err || 'Не получилось', true); return; }
   $('vpnInfo').textContent = 'Замер без VPN… 15 секунд';
   const m = await API.vpnMeasure(h.hosts).catch((e) => ({ ok: false, err: e.message }));
