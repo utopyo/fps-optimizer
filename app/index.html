@@ -14,6 +14,8 @@
     <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
     <symbol id="i-mon" viewBox="0 0 24 24"><path d="M3 17h3l3-8 4 11 3-7 2 4h3"/></symbol>
     <symbol id="i-boost" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-clean" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></symbol>
     <symbol id="i-net" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9"/></symbol>
     <symbol id="i-win" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3"/></symbol>
     <symbol id="i-bench" viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.2"/></symbol>
@@ -34,7 +36,9 @@
       <button data-nav="bench"><svg><use href="#i-bench"/></svg>Замер FPS</button>
       <button data-nav="mon"><svg><use href="#i-mon"/></svg>Монитор</button>
       <button data-nav="boost"><svg><use href="#i-boost"/></svg>Ускорение</button>
+      <button data-nav="clean"><svg><use href="#i-clean"/></svg>Очистка</button>
       <button data-nav="net"><svg><use href="#i-net"/></svg>Сеть</button>
+      <button data-nav="route"><svg><use href="#i-route"/></svg>Ускоритель пинга</button>
       <button data-nav="auto"><svg><use href="#i-auto"/></svg>Автозагрузка</button>
       <button data-nav="win"><svg><use href="#i-win"/></svg>Windows</button>
       <button data-nav="help"><svg><use href="#i-help"/></svg>Помощь</button>
@@ -265,14 +269,32 @@
         <div id="procList" class="plist"></div>
       </div>
       <div class="card" style="margin-top:14px">
-        <div class="row between"><div><b>Очистка</b><div class="hint">Временные файлы и кэши. Файлы младше суток и занятые файлы пропускаются.</div></div>
-          <div class="row gap"><button class="btn ghost small" id="cleanScan">Посчитать размер</button><button class="btn small" id="cleanRun">Очистить отмеченное</button></div></div>
-        <div id="cleanList" class="plist"></div>
+        <div class="row between"><div><b>Очистка диска</b><div class="hint">Временные файлы, кэши браузеров, Discord и Steam, обновления Windows и корзина.</div></div>
+          <button class="btn ghost small" data-nav="clean">Открыть</button></div>
       </div>
       <div class="card" style="margin-top:14px">
         <div class="row between"><div><b>Автозагрузка</b><div class="hint">Всё, что запускается вместе с Windows, включая скрытое от Диспетчера задач.</div></div>
           <button class="btn ghost small" data-nav="auto">Открыть</button></div>
         <div id="startupList" class="plist" hidden></div><button id="startupBtn" hidden></button>
+      </div>
+    </section>
+
+    <!-- ОЧИСТКА ДИСКА -->
+    <section id="v-clean" class="view">
+      <h1>Очистка диска</h1>
+      <p class="hint" style="margin:0 0 16px">Удаляется только мусор: игры, сохранения, пароли и личные файлы не трогаются. Файлы, которые сейчас заняты, пропускаются.</p>
+      <div class="card">
+        <div class="row between"><b>Диски</b><button class="btn ghost small" id="cleanScan">Пересчитать</button></div>
+        <div id="driveList" class="drives"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row between"><div><b>Что можно удалить</b><div class="hint" id="cleanSum"></div></div>
+          <button class="btn" id="cleanRun">Очистить отмеченное</button></div>
+        <div id="cleanList"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row between"><div><b>Ещё больше места</b><div class="hint">Встроенная «Очистка диска» Windows умеет удалять старую версию Windows (Windows.old) после большого обновления. «Контроль памяти» сам чистит временные файлы и корзину по расписанию.</div></div>
+          <div class="row gap"><button class="btn ghost small" id="cleanMgr">Очистка диска Windows</button><button class="btn ghost small" id="storageSense">Контроль памяти</button></div></div>
       </div>
     </section>
 
@@ -288,20 +310,60 @@
       <div id="pingRes" class="wlist"></div>
       <div id="pingVerdict"></div>
 
+      <h2 style="margin-top:28px">Скачки пинга</h2>
+      <p class="hint">Главная причина лагов дома — не далёкий сервер, а то, что интернет кто-то занимает: загрузка в Steam, торрент, обновление Windows, видео на телефоне. Проверка смотрит, кто качает прямо сейчас, и как вырастает пинг, когда канал загружен. Займёт около 40 секунд и скачает до нескольких сотен мегабайт тестовых данных с серверов Cloudflare.</p>
+      <div class="row gap" style="margin:12px 0"><button class="btn" id="bloatBtn">Проверить скачки пинга</button><span class="hint" id="bloatInfo"></span></div>
+      <div id="bloatRes"></div>
+
       <h2 style="margin-top:28px">Лучший сервер для игры</h2>
-      <p class="hint">Пинг до каждого дата-центра Valve. Список серверов берётся у Steam прямо сейчас.</p>
+      <p class="hint">Пинг до каждого дата-центра игры. Для игр Valve список серверов берётся у Steam прямо сейчас. Для Valorant пинг меряется до дата-центров Amazon, где стоят её серверы; в игре он может отличаться на несколько мс. Варшаву и Стамбул так проверить нельзя: это площадки самой Riot.</p>
       <div class="row gap" style="margin:12px 0">
-        <div class="seg" id="sdrGame"><button data-v="730" class="on">CS2</button><button data-v="570">Dota 2</button><button data-v="1422450">Deadlock</button><button data-v="440">TF2</button></div>
+        <div class="seg" id="sdrGame"><button data-v="730" class="on">CS2</button><button data-v="valorant">Valorant</button><button data-v="570">Dota 2</button><button data-v="1422450">Deadlock</button><button data-v="440">TF2</button></div>
         <button class="btn" id="sdrBtn">Проверить серверы</button>
         <span class="hint" id="sdrInfo"></span>
       </div>
       <div id="sdrRes"></div>
+      <div class="card" style="margin-top:14px"><div class="row between"><div><b>Ускоритель пинга</b><div class="hint">Проверка, станет ли пинг ниже через Cloudflare WARP или твой Proton VPN.</div></div><button class="btn ghost small" data-nav="route">Открыть</button></div></div>
+
       <ul class="tips" style="margin-top:14px">
         <li>Подключайся <b>кабелем</b>, а не по Wi-Fi. Wi-Fi даёт скачки пинга (джиттер) и потери пакетов.</li>
         <li>Закрой торренты, загрузки в Steam и Epic, обновления Windows и видео на других устройствах.</li>
         <li>В игре выбирай ближайший регион сервера.</li>
         <li class="warn">Джиттер больше 10 мс или потери больше 1% — главные причины «телепортов» и непопаданий.</li>
       </ul>
+    </section>
+
+    <!-- УСКОРИТЕЛЬ ПИНГА -->
+    <section id="v-route" class="view">
+      <h1>Ускоритель пинга</h1>
+      <p class="hint">Как GearUP и LagoFast, только бесплатно или через твой VPN: игра идёт другим путём, если путь провайдера до сервера кривой. Программа меряет пинг до ближайших серверов игры напрямую и через VPN и говорит, что быстрее. Иногда напрямую и так лучше всего — тогда VPN не нужен.</p>
+      <div class="row gap" style="margin:14px 0">
+        <span class="mlabel">Игра</span>
+        <div class="seg" id="routeGame"><button data-v="730" class="on">CS2</button><button data-v="valorant">Valorant</button><button data-v="570">Dota 2</button><button data-v="1422450">Deadlock</button><button data-v="440">TF2</button></div>
+        <span class="hint">Для другой игры впиши IP её сервера в поле ниже.</span>
+      </div>
+      <h2 style="margin-top:8px">Proton VPN и другие VPN</h2>
+      <p class="hint">Если у тебя есть Proton VPN (или другой VPN, где можно выбрать сервер), здесь можно найти сервер, через который до игры ближе всего. Сначала замер без VPN, потом подключаешь в Proton сервер, жмёшь «Замерить с VPN», и так для нескольких стран. Программа сама видит, что VPN включён, и через какую страну ты выходишь. </p>
+      <div class="card" style="margin-top:12px">
+        <div class="row between"><div><b>VPN</b> <span class="tag" id="vpnTag">проверяю…</span><div class="hint" id="vpnHint"></div></div>
+          <div class="row gap"><button class="btn ghost small" id="vpnRefresh">Обновить</button><button class="btn ghost small" id="vpnStart">Начать сравнение</button><button class="btn small" id="vpnRound" disabled>Замерить с VPN</button></div></div>
+        <div class="row gap" style="margin-top:10px"><input id="vpnCustom" class="search" placeholder="Или IP сервера другой игры"><span class="hint" id="vpnInfo"></span></div>
+        <div id="vpnRes"></div>
+        <ul class="tips" style="margin-top:12px">
+          <li>В Proton выбирай сервер <b>рядом с игровым сервером</b>, а не рядом с собой: для европейских серверов попробуй Германию, Нидерланды, Австрию, Польшу.</li>
+          <li>В настройках Proton поставь протокол <b>WireGuard</b>: задержка у него обычно меньше.</li>
+          <li>Если в Proton есть <b>раздельное туннелирование</b>, пусти через VPN только игру. Тогда браузер и загрузки не будут забивать туннель.</li>
+        </ul>
+      </div>
+      <h2 style="margin-top:28px">Cloudflare WARP (бесплатно)</h2>
+      <p class="hint">Платные ускорители вроде GearUP и LagoFast гонят игру через свои серверы, если путь провайдера до игры кривой. Бесплатный аналог — Cloudflare WARP: у него серверы по всему миру, и иногда через них до игры ближе. Иногда наоборот дальше, поэтому программа сначала замеряет пинг до ближайших серверов выбранной игры с WARP и без, и только потом советует.</p>
+      <div class="card" style="margin-top:12px">
+        <div class="row between"><div><b>WARP</b> <span class="tag" id="warpTag">проверяю…</span><div class="hint" id="warpHint"></div></div>
+          <div class="row gap"><button class="btn ghost small" id="warpGet" hidden>Скачать WARP</button><button class="btn ghost small" id="warpToggle" hidden>Включить</button><button class="btn small" id="warpTest" hidden>Сравнить пинг</button></div></div>
+        <div class="row gap" style="margin-top:10px"><input id="warpCustom" class="search" placeholder="Или IP сервера другой игры"><span class="hint" id="warpInfo"></span></div>
+        <div id="warpRes"></div>
+      </div>
+
     </section>
 
     <!-- ОВЕРЛЕЙ -->
